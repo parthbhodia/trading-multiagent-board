@@ -132,6 +132,22 @@ async def run(
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+_MOVERS = {"at": 0.0, "rows": []}
+
+
+@app.get("/api/movers")
+def movers():
+    """Watchlist ranked by size of the latest move, cached for 5 minutes."""
+    import time
+
+    if time.time() - _MOVERS["at"] > 300 or not _MOVERS["rows"]:
+        rows = data.scan()
+        _MOVERS["rows"] = sorted(rows, key=lambda r: abs(r["session_change_pct"]), reverse=True)
+        _MOVERS["at"] = time.time()
+    keep = ("ticker", "last", "session_change_pct", "rel_volume")
+    return {"movers": [{k: r[k] for k in keep} for r in _MOVERS["rows"]], "as_of": datetime.now(__import__("zoneinfo").ZoneInfo("America/New_York")).strftime("%-I:%M %p ET")}
+
+
 @app.get("/api/last")
 def last():
     return json.loads(LAST_RUN.read_text()) if LAST_RUN.exists() else {"ran_at": None, "events": []}

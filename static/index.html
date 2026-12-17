@@ -76,6 +76,11 @@
   details.tv { margin: 6px 0 10px; font-size: 12px; color: var(--dim); } details.tv summary { cursor: pointer; }
   details.tv table { margin-top: 6px; }
   .err { color: var(--bad); }
+.movers{margin:0 0 14px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 6px;-webkit-overflow-scrolling:touch}
+.chip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:92px;padding:8px 10px;border-radius:10px;flex:0 0 auto;text-align:left}
+.chip b{font-size:14px}.chip span{font-size:13px;font-weight:600}.chip small{font-size:11px;opacity:.7}
+.chip.up span{color:#1a7f4b}.chip.down span{color:#c0392b}
 </style>
 </head>
 <body>
@@ -96,6 +101,15 @@
   </nav>
 
   <section v-show="tab==='desk'">
+    <div class="movers" v-if="movers.length || moversLoading">
+      <label>Top movers <span class="sub" v-if="moversAt">&middot; as of {{ moversAt }} &middot; tap to run</span></label>
+      <div class="chips">
+        <span v-if="moversLoading && !movers.length" class="sub">Loading movers…</span>
+        <button v-for="m in movers" :key="m.ticker" class="chip" :class="m.session_change_pct >= 0 ? 'up' : 'down'" :disabled="running" @click="pick(m.ticker)">
+          <b>{{ m.ticker }}</b><span>{{ m.session_change_pct > 0 ? '+' : '' }}{{ m.session_change_pct }}%</span><small>{{ m.rel_volume }}x vol</small>
+        </button>
+      </div>
+    </div>
     <div class="controls">
       <div><label>Ticker (blank = Scout picks)</label><input v-model="ticker" placeholder="e.g. PLTR or SOL-USD" autocapitalize="characters"></div>
       <div><label>Paper account $</label><input v-model.number="account" type="number" min="100"></div>
@@ -225,6 +239,7 @@ const niceTicks = (lo, hi, want = 4) => {
 };
 createApp({
   data: () => ({
+    movers: [], moversAt: '', moversLoading: false,
     locked: false, pw: '', pwError: '',
     tab: 'desk', hoverIdx: null, chartW: 340, ticker: '', account: 10000, risk: 1, running: false, events: [], error: '', ranAt: '',
     summary: null, rows: [], schedule: null, settling: false, copied: false,
@@ -286,6 +301,7 @@ createApp({
     try {
       const last = await (await this.api('/api/last')).json();
       this.apply(last.events); this.ranAt = last.ran_at || '';
+      this.loadMovers();
     } catch (e) { /* first run */ }
   },
   methods: {
@@ -319,8 +335,15 @@ createApp({
     },
     async login() {
       sessionStorage.setItem('deskpw', this.pw); this.pw = ''; this.pwError = '';
-      try { const last = await (await this.api('/api/last')).json(); this.apply(last.events); this.ranAt = last.ran_at || ''; } catch (e) { /* api() set the message */ }
+      try { const last = await (await this.api('/api/last')).json(); this.apply(last.events); this.ranAt = last.ran_at || ''; this.loadMovers(); } catch (e) { /* api() set the message */ }
     },
+    async loadMovers() {
+      this.moversLoading = true;
+      try { const d = await (await this.api('/api/movers')).json(); this.movers = d.movers; this.moversAt = d.as_of; }
+      catch (e) { /* locked or data unavailable: strip stays hidden */ }
+      finally { this.moversLoading = false; }
+    },
+    pick(t) { this.ticker = t; this.run(); },
     async csv() {
       const r = await this.api('/api/ledger.csv');
       const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'calls.csv'; a.click();
