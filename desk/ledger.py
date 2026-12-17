@@ -15,15 +15,23 @@ FILE = DIR / "calls.csv"
 TZ = ZoneInfo("America/New_York")
 FIELDS = [
     "id", "date", "symbol", "decision", "skeptic_vote", "conviction", "entry", "stop",
-    "target", "reward_risk", "quantity", "status", "exit_date", "result_r", "pnl", "reason",
+    "target", "reward_risk", "quantity", "status", "exit_date", "result_r", "pnl", "reason", "kind",
 ]
+
+# kind: taken = the AI said TAKE (the real paper trade); skipped = a setup the AI passed on, tracked as a
+# hypothetical so we can see whether skipping helped; baseline = a mechanical uptrend setup nobody debated;
+# legacy = calls logged before shadow tracking existed (excluded from every stat).
 
 
 def rows() -> list[dict]:
     if not FILE.exists():
         return []
     with FILE.open(newline="") as f:
-        return list(csv.DictReader(f))
+        out = list(csv.DictReader(f))
+    for r in out:
+        if not r.get("kind"):
+            r["kind"] = "taken" if r["decision"] == "TAKE" else "legacy"
+    return out
 
 
 def _save(all_rows: list[dict]) -> None:
@@ -37,7 +45,7 @@ def _save(all_rows: list[dict]) -> None:
 
 
 def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason) -> dict:
-    """Log a call. TAKE calls open a paper trade; WAIT and PASS are logged for the record."""
+    """Log a call. TAKE opens the real paper trade; WAIT and PASS open a hypothetical (shadow) one."""
     all_rows = rows()
     took = decision == "TAKE"
     row = {
@@ -52,11 +60,12 @@ def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason) -> dict:
         "target": lv["target"],
         "reward_risk": lv["reward_risk"],
         "quantity": qty if took else 0,
-        "status": "OPEN" if took else "-",
+        "status": "OPEN",
         "exit_date": "",
         "result_r": "",
         "pnl": "",
         "reason": reason,
+        "kind": "taken" if took else "skipped",
     }
     all_rows.append(row)
     _save(all_rows)
@@ -101,16 +110,53 @@ def settle() -> int:
     return closed
 
 
+def record_baselines() -> int:
+    """After the morning debate, log every other uptrend setup on the watchlist as a mechanical baseline.
+    No model is involved. One open trade per ticker at a time, like the backtest."""
+    all_rows = rows()
+    busy = {r["symbol"] for r in all_rows if r["status"] == "OPEN"}
+    added = 0
+    for snap in data.scan():
+        if not snap["uptrend"] or snap["ticker"] in busy:
+            continue
+        lv = orders.levels(snap)
+        if lv["risk_per_share"] <= 0:
+            continue
+        all_rows.append({
+            "id": len(all_rows) + 1, "date": datetime.now(TZ).strftime("%Y-%m-%d"), "symbol": snap["ticker"],
+            "decision": "BASE", "skeptic_vote": "", "conviction": "", "entry": lv["entry"], "stop": lv["stop"],
+            "target": lv["target"], "reward_risk": lv["reward_risk"], "quantity": 0, "status": "OPEN",
+            "exit_date": "", "result_r": "", "pnl": "", "reason": "Mechanical uptrend setup, no debate.", "kind": "baseline",
+        })
+        added += 1
+    if added:
+        _save(all_rows)
+    return added
+
+
+def _group(rs: list[dict]) -> dict:
+    done = [r for r in rs if r["status"] in ("WON", "LOST")]
+    return {
+        "n": len(rs),
+        "open": sum(r["status"] == "OPEN" for r in rs),
+        "closed": len(done),
+        "win_rate": round(sum(r["status"] == "WON" for r in done) / len(done) * 100, 1) if done else None,
+        "avg_r": round(sum(float(r["result_r"]) for r in done) / len(done), 2) if done else None,
+    }
+
+
 def summary() -> dict:
     all_rows = rows()
-    done = [r for r in all_rows if r["status"] in ("WON", "LOST")]
+    paper = [r for r in all_rows if r["kind"] == "taken"]
+    done = [r for r in paper if r["status"] in ("WON", "LOST")]
     wins = sum(r["status"] == "WON" for r in done)
     return {
-        "calls": len(all_rows),
-        "taken": sum(r["decision"] == "TAKE" for r in all_rows),
-        "open": sum(r["status"] == "OPEN" for r in all_rows),
+        "calls": sum(r["kind"] != "baseline" for r in all_rows),
+        "taken": len(paper),
+        "open": sum(r["status"] == "OPEN" for r in paper),
         "closed": len(done),
         "win_rate": round(wins / len(done) * 100, 1) if done else None,
         "total_r": round(sum(float(r["result_r"]) for r in done), 2),
         "pnl": round(sum(float(r["pnl"]) for r in done), 2),
+        "ab": {k: _group([r for r in all_rows if r["kind"] == k]) for k in ("taken", "skipped", "baseline")},
     }

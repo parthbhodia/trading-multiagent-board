@@ -242,6 +242,18 @@ details.debate summary{cursor:pointer;font-weight:600}
   </section>
 
   <section v-show="tab==='ledger'">
+    <div class="panel ab" v-if="summary && summary.ab">
+      <label>Is the AI helping? &middot; average R per closed trade</label>
+      <table>
+        <thead><tr><th></th><th>Closed</th><th>Open</th><th>Win</th><th>Avg R</th></tr></thead>
+        <tbody>
+          <tr v-for="g in abRows" :key="g.k"><td><b>{{ g.name }}</b></td>
+            <td class="n">{{ g.closed }}</td><td class="n">{{ g.open }}</td><td class="n">{{ g.win_rate === null ? '–' : g.win_rate + '%' }}</td><td class="n" :class="g.avg_r > 0 ? 'WON' : g.avg_r < 0 ? 'LOST' : ''">{{ g.avg_r === null ? '–' : (g.avg_r > 0 ? '+' : '') + g.avg_r }}</td></tr>
+        </tbody>
+      </table>
+      <p class="note"><b>AI took</b> = real paper trades. <b>AI skipped</b> = what its WAIT/PASS calls would have done. <b>Mechanical</b> = every uptrend setup, no debate.</p>
+      <p class="note">{{ abVerdict }}</p>
+    </div>
     <div class="stats" v-if="summary">
       <div><label>Calls</label><b>{{ summary.calls }}</b></div>
       <div><label>Win rate</label><b>{{ summary.win_rate === null ? '–' : summary.win_rate + '%' }}</b></div>
@@ -264,15 +276,16 @@ details.debate summary{cursor:pointer;font-weight:600}
     </div>
     <p class="sub" v-if="summary && summary.open && !positions.length">{{ summary.open }} open trade(s); live prices unavailable right now.</p>
     <p class="sub" v-if="!rows.length">No calls logged yet.</p>
+    <label class="row" v-if="rows.length" style="text-transform:none;letter-spacing:0;font-size:13px"><input type="checkbox" v-model="showBase" style="width:auto"> Show baseline setups (mechanical, no debate)</label>
     <div class="panel scroll" v-if="rows.length">
       <table>
         <thead><tr><th>#</th><th>Date</th><th>Symbol</th><th>Call</th><th>Skeptic</th><th>Entry</th><th>Target</th><th>Stop</th><th>R:R</th><th>Status</th><th>R</th><th>P&amp;L</th></tr></thead>
         <tbody>
-          <tr v-for="r in rows" :key="r.id">
+          <tr v-for="r in shownRows" :key="r.id">
             <td class="n">{{ r.id }}</td><td>{{ r.date }}</td><td><b>{{ r.symbol }}</b></td>
             <td :class="r.decision">{{ r.decision }}</td><td :class="r.skeptic_vote">{{ r.skeptic_vote }}</td>
             <td class="n">{{ r.entry }}</td><td class="n">{{ r.target }}</td><td class="n">{{ r.stop }}</td><td class="n">{{ r.reward_risk }}</td>
-            <td :class="r.status">{{ r.status }}</td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
+            <td :class="r.status">{{ r.status }}<span v-if="r.kind==='skipped' || r.kind==='baseline'" class="note"> (shadow)</span></td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
           </tr>
         </tbody>
       </table>
@@ -293,7 +306,7 @@ const niceTicks = (lo, hi, want = 4) => {
 };
 createApp({
   data: () => ({
-    movers: [], moversAt: '', moversLoading: false, debateOpen: false,
+    showBase: false, movers: [], moversAt: '', moversLoading: false, debateOpen: false,
     agents: ['Chief', 'Scout', 'News', 'Sentiment', 'Charts', 'Skeptic'],
     flow: ['Chief', 'Scout', 'News', 'Sentiment', 'Charts', 'Skeptic', 'Charts', 'Chief'],
     base: ['NVDA', 'PLTR', 'AMD', 'TSLA', 'CRWV', 'NBIS', 'RKLB', 'IONQ', 'ASTS', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'GOOGL', 'AAPL', 'MSFT', 'AMZN', 'META'],
@@ -308,6 +321,22 @@ createApp({
     result(r) { this.hoverIdx = null; this.$nextTick(() => this.observe()); if (r) this.debateOpen = false; },
   },
   computed: {
+    shownRows() { return this.rows.filter(r => r.kind !== 'legacy' && (this.showBase || r.kind !== 'baseline')); },
+    abRows() {
+      const ab = (this.summary && this.summary.ab) || {};
+      const meta = [['taken', 'AI took', ''], ['skipped', 'AI skipped', ''], ['baseline', 'Mechanical', '']];
+      return meta.map(([k, name, note]) => Object.assign({ k, name, note }, ab[k] || {}));
+    },
+    abVerdict() {
+      const g = Object.fromEntries(this.abRows.map(x => [x.k, x]));
+      const need = 20, t = g.taken.closed, ref = Math.max(g.skipped.closed, g.baseline.closed);
+      if (t < need || ref < need) return 'Too early to say. Needs about ' + need + ' closed trades in "AI took it" and in one comparison row (now ' + t + ' and ' + ref + ').';
+      const other = g.skipped.closed >= need ? g.skipped : g.baseline;
+      const d = Math.round((g.taken.avg_r - other.avg_r) * 100) / 100;
+      return d > 0.1 ? 'The AI\'s picks are ahead by ' + d + 'R per trade. Promising, but check it holds as the sample grows.'
+        : d < -0.1 ? 'The AI\'s picks are behind by ' + Math.abs(d) + 'R per trade. The debate is not adding value yet.'
+        : 'No real difference yet (' + d + 'R). The debate is not clearly adding value.';
+    },
     suggestions() { return [...new Set([...this.movers.map(m => m.ticker), ...this.base])]; },
     riskDollars() { return Math.round((this.account || 0) * (this.risk || 0) / 100); },
     messages() { return this.events.filter(e => e.type === 'message'); },

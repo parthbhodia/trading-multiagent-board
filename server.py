@@ -56,6 +56,7 @@ async def scheduler():
             await asyncio.to_thread(ledger.settle)
             async for _ in debate(None, ACCOUNT, RISK_PCT):
                 pass
+            await asyncio.to_thread(ledger.record_baselines)
         except Exception as exc:  # keep the loop alive whatever one run does
             print(f"[scheduler] morning run failed: {exc}")
 
@@ -158,7 +159,7 @@ def get_ledger():
     rows = ledger.rows()
     open_positions = []
     for r in rows:
-        if r["status"] != "OPEN":
+        if r["status"] != "OPEN" or r["kind"] != "taken":
             continue
         try:
             entry, stop, target, qty = float(r["entry"]), float(r["stop"]), float(r["target"]), float(r["quantity"])
