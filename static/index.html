@@ -296,10 +296,11 @@ createApp({
     },
     run() {
       if (this.running) return;
+      if (!(this.risk > 0 && this.risk <= 5)) { this.error = 'Risk % must be between 0.1 and 5.'; return; }
       this.running = true; this.events = []; this.error = ''; this.ranAt = ''; this.copied = false;
       const q = new URLSearchParams({ ticker: this.ticker.trim(), account: this.account, risk: this.risk });
       this.stream('/api/run?' + q).catch(e => {
-        if (this.running) { this.running = false; this.error = this.error || (e.message === 'locked' ? 'Enter the desk password above.' : 'Connection to the desk was lost.'); }
+        if (this.running) { this.running = false; this.error = this.error || (e.message === 'locked' ? 'Enter the desk password above.' : e.message === 'lost' || e.message === 'Failed to fetch' ? 'Connection to the desk was lost.' : e.message); }
       });
     },
     async api(url, opts = {}) {
@@ -308,6 +309,11 @@ createApp({
       const r = await fetch(url, Object.assign({}, opts, { headers }));
       if (r.status === 401) { sessionStorage.removeItem('deskpw'); this.locked = true; this.pwError = pw ? 'Wrong password.' : ''; throw new Error('locked'); }
       if (r.status === 503) { this.error = 'Desk is locked: set DESK_PASSWORD in Railway.'; throw new Error('unset'); }
+      if (!r.ok) {
+        let m = 'Request failed (' + r.status + ').';
+        try { const j = await r.json(); if (typeof j.detail === 'string') m = j.detail; else if (Array.isArray(j.detail)) m = j.detail.map(d => (d.loc || []).slice(-1) + ': ' + d.msg).join('; '); } catch (e) { /* not JSON */ }
+        throw new Error(m);
+      }
       this.locked = false;
       return r;
     },
