@@ -102,6 +102,7 @@ details.debate summary{cursor:pointer;font-weight:600}
 .pos>div:first-child{display:flex;justify-content:space-between}.pos .n{font:14px var(--mono);margin:2px 0 6px}
 .bar{position:relative;height:6px;border-radius:3px;margin:4px 0 6px;background:linear-gradient(90deg,var(--bad),var(--line) 45%,var(--good))}
 .bar i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--text)}
+.up-tag{color:#1a7f4b;font-weight:700}
 </style>
 </head>
 <body>
@@ -127,7 +128,7 @@ details.debate summary{cursor:pointer;font-weight:600}
       <div class="chips">
         <span v-if="moversLoading && !movers.length" class="sub">Loading movers…</span>
         <button v-for="m in movers" :key="m.ticker" class="chip" :class="m.session_change_pct >= 0 ? 'up' : 'down'" :disabled="running" @click="pick(m.ticker)">
-          <b>{{ m.ticker }}</b><span>{{ m.session_change_pct > 0 ? '+' : '' }}{{ m.session_change_pct }}%</span><small>{{ m.rel_volume }}x vol</small>
+          <b>{{ m.ticker }}</b><span>{{ m.session_change_pct > 0 ? '+' : '' }}{{ m.session_change_pct }}%</span><small>{{ m.rel_volume }}x vol<span v-if="m.uptrend" class="up-tag" title="Uptrend: the only setups the desk buys"> &uarr;</span></small>
         </button>
       </div>
     </div>

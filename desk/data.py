@@ -106,6 +106,7 @@ def snapshot(ticker: str) -> dict:
         "atr14": round(float(tr.rolling(14).mean().iloc[-1]), 2),
         "high20": round(float(high.iloc[-20:].max()), 2),
         "low20": round(float(low.iloc[-20:].min()), 2),
+        "uptrend": bool(live > close.rolling(50).mean().iloc[-1] and close.rolling(20).mean().iloc[-1] > close.rolling(50).mean().iloc[-1]),
     }
 
 
@@ -133,7 +134,7 @@ def bars_since(ticker: str, date: str) -> list[dict]:
 
     df = yf.Ticker(ticker).history(start=date, interval="1d", auto_adjust=True)
     return [
-        {"date": idx.strftime("%Y-%m-%d"), "high": float(r["High"]), "low": float(r["Low"])}
+        {"date": idx.strftime("%Y-%m-%d"), "high": float(r["High"]), "low": float(r["Low"]), "close": float(r["Close"])}
         for idx, r in df.dropna(subset=["High", "Low"]).iterrows()
         if idx.strftime("%Y-%m-%d") > date
     ]
@@ -147,7 +148,8 @@ def scan(tickers=None) -> list[dict]:
             out.append(snapshot(t))
         except Exception as exc:
             print(f"[scout] {t}: no data ({type(exc).__name__}: {exc})", flush=True)
-    return sorted(out, key=lambda s: s["rel_volume"], reverse=True)
+    # uptrends first (the desk only buys them), then by relative volume
+    return sorted(out, key=lambda s: (s["uptrend"], s["rel_volume"]), reverse=True)
 
 
 def headlines(ticker: str, limit: int = 6) -> list[str]:

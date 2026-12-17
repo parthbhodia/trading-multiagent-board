@@ -106,6 +106,9 @@ async def run(ticker: str | None, account: float, risk_pct: float):
     if decision == "TAKE" and lv["reward_risk"] < orders.MIN_RR:
         decision = "WAIT"
         reason = f"Reward is {lv['reward_risk']} : 1, under the desk minimum of {orders.MIN_RR} : 1. {reason}"
+    elif decision == "TAKE" and not snap.get("uptrend", True):
+        decision = "WAIT"
+        reason = f"Not in an uptrend (price must be above the 50-day average, with the 20-day above the 50-day). {reason}"
     elif decision == "TAKE" and qty <= 0:
         decision, reason = "WAIT", "Risk budget is too small for this stop distance."
 

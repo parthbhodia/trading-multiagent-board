@@ -144,7 +144,7 @@ def movers():
         rows = data.scan()
         _MOVERS["rows"] = sorted(rows, key=lambda r: abs(r["session_change_pct"]), reverse=True)
         _MOVERS["at"] = time.time()
-    keep = ("ticker", "last", "session_change_pct", "rel_volume")
+    keep = ("ticker", "last", "session_change_pct", "rel_volume", "uptrend")
     return {"movers": [{k: r[k] for k in keep} for r in _MOVERS["rows"]], "as_of": datetime.now(__import__("zoneinfo").ZoneInfo("America/New_York")).strftime("%-I:%M %p ET")}
 
 

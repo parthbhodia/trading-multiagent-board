@@ -4,23 +4,23 @@ Tickets are for you to review and enter at your broker. Nothing here submits an 
 """
 import math
 
-STOP_ATR = 1.5       # stop distance in ATRs
-MAX_RR = 3.0         # targets are capped at this multiple of risk
+STOP_ATR = 2.0       # stop distance in ATRs
+TARGET_R = 3.0       # fixed target, as a multiple of risk
+HOLD_DAYS = 40       # an open paper trade is closed at the market after this many sessions
 MIN_RR = 1.5         # below this reward:risk the desk waits, whatever Chief says
 MAX_POSITION = 0.25  # cap on position size as a share of the account
 
 
 def levels(snap: dict) -> dict:
-    """Long-only v1. Entry at the last price, stop 1.5 ATR below.
+    """Long-only. Entry at the last price, stop 2 ATR below, fixed 3R target.
 
-    Target is the 20-day high when price is still under it; at new highs there is
-    no overhead level, so the target is a 2R measured move. Capped at 3R either way.
+    Chosen from a train/test backtest (backtest2.py): letting winners run to 3R with a
+    wider stop beat the old 20-day-high target. A small edge at best; judge it on paper.
     """
     entry = snap["last"]
     stop = round(entry - STOP_ATR * snap["atr14"], 2)
     risk = round(entry - stop, 2)
-    target = snap["high20"] if snap["high20"] > entry else round(entry + 2 * risk, 2)
-    target = min(target, round(entry + MAX_RR * risk, 2))  # a far-off high after a selloff is not a target
+    target = round(entry + TARGET_R * risk, 2)
     return {
         "entry": entry,
         "stop": stop,

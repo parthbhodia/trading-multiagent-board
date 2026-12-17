@@ -14,9 +14,9 @@ Six bots debate one ticker in a group chat, then the desk makes a call.
 ## What is code and what is the model
 
 Every number is computed in code (`desk/data.py`, `desk/orders.py`): indicators, entry,
-stop (1.5 ATR), target (20-day high, or a 2R move at new highs), position size. The
-model only talks about those numbers and decides TAKE / WAIT / PASS. Two gates the bots
-cannot override: reward:risk under 1.5 becomes WAIT, and position size is capped by your
+stop (2 ATR), a fixed 3R target, position size, and a 40-session time exit on paper trades. The desk only buys uptrends (price above the 50-day average, 20-day above 50-day). The
+model only talks about those numbers and decides TAKE / WAIT / PASS. Gates the bots
+cannot override: not an uptrend becomes WAIT, and position size is capped by your
 risk % and at 25% of the account.
 
 ## The chart

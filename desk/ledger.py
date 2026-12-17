@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import data
+from . import data, orders
 
 DIR = Path(os.getenv("DESK_DATA_DIR", "data"))
 FILE = DIR / "calls.csv"
@@ -67,7 +67,8 @@ def settle() -> int:
     """Close open paper trades whose stop or target has since been hit. Returns how many closed.
 
     Assumes the limit order filled at the entry price. If a day's range covers both
-    the stop and the target, it counts as a loss.
+    the stop and the target, it counts as a loss. A trade still open after HOLD_DAYS
+    sessions is closed at that session's close (WON or LOST by its sign).
     """
     all_rows, closed = rows(), 0
     for r in all_rows:
@@ -78,7 +79,10 @@ def settle() -> int:
             bars = data.bars_since(r["symbol"], r["date"])
         except Exception:
             continue
-        for bar in bars:
+        risk = entry - stop
+        for k, bar in enumerate(bars):
+            if k >= orders.HOLD_DAYS:
+                break
             if bar["low"] <= stop:
                 r.update(status="LOST", exit_date=bar["date"], result_r=-1.0, pnl=round((stop - entry) * qty, 2))
             elif bar["high"] >= target:
@@ -87,6 +91,11 @@ def settle() -> int:
                 continue
             closed += 1
             break
+        if r["status"] == "OPEN" and len(bars) >= orders.HOLD_DAYS and risk > 0:
+            bar = bars[orders.HOLD_DAYS - 1]
+            res = round((bar["close"] - entry) / risk, 2)
+            r.update(status="WON" if res > 0 else "LOST", exit_date=bar["date"], result_r=res, pnl=round((bar["close"] - entry) * qty, 2))
+            closed += 1
     if closed:
         _save(all_rows)
     return closed
