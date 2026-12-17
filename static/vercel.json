@@ -1,5 +1,5 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://BACKEND_DOMAIN/api/:path*" }
+    { "source": "/api/:path*", "destination": "https://trading-desk-production-99c28203.up.railway.app/api/:path*" }
   ]
 }
