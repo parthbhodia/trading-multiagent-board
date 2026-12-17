@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading Desk</title>
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+<style>
+  :root {
+    --bg: #0d1014; --panel: #151a21; --line: #252c36; --text: #e8ecf1; --dim: #8d98a7;
+    --good: #4fd08b; --bad: #f0716a; --warn: #e9b64c; --accent: #7aa7ff;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px 14px 60px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
+  .sub { color: var(--dim); font-size: 12px; }
+  nav { display: flex; gap: 6px; margin-bottom: 14px; }
+  nav button { flex: 1; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px; cursor: pointer; }
+  button.on, button.primary { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .controls { display: grid; grid-template-columns: 1.3fr 1fr .8fr auto; gap: 8px; margin-bottom: 14px; }
+  label { display: block; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 3px; }
+  input { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+  .controls > div:last-child { display: flex; align-items: flex-end; }
+  @media (max-width: 560px) { .controls { grid-template-columns: 1fr 1fr; } .controls > div:last-child button { width: 100%; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .board div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .board div.top { border-color: var(--text); }
+  .board b { display: block; } .board span { font: 12px var(--mono); color: var(--dim); }
+  .msg { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .msg:last-child { border-bottom: 0; }
+  .avatar { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--bg); }
+  .who { font-weight: 600; font-size: 13px; } .who small { color: var(--dim); font-weight: 400; margin-left: 6px; }
+  .tag { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; margin-left: 6px; }
+  .TAKE, .BUY, .WON { color: var(--good); } .PASS, .SKIP, .LOST { color: var(--bad); } .WAIT, .OPEN { color: var(--warn); }
+  .ticket h2, .result h2 { margin: 0 0 8px; font-size: 15px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 14px; margin: 10px 0; }
+  .grid b { font: 15px var(--mono); display: block; }
+  .note { font-size: 12px; color: var(--dim); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 560px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stats div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .stats b { font: 18px var(--mono); display: block; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+  th { text-align: left; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+  th, td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); }
+  td.n { font-family: var(--mono); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chart { position: relative; width: 100%; max-width: 640px; margin: 4px 0 8px; }
+  .chart svg { display: block; touch-action: pan-y; font-family: var(--mono); }
+  .chart .gl { stroke: var(--line); stroke-width: 1; }
+  .chart .tl { fill: var(--dim); font-size: 10px; }
+  .chart .ll { fill: var(--text); font-size: 10px; }
+  .chart .lv { stroke-width: 1.5; }
+  .chart .lv-entry { stroke: var(--text); }
+  .chart .lv-target { stroke: var(--good); stroke-dasharray: 5 4; }
+  .chart .lv-stop { stroke: var(--bad); stroke-dasharray: 5 4; }
+  .chart .sw-entry { fill: var(--text); } .chart .sw-target { fill: var(--good); } .chart .sw-stop { fill: var(--bad); }
+  .chart .band-good { fill: var(--good); opacity: .09; } .chart .band-bad { fill: var(--bad); opacity: .09; }
+  .chart .wick { stroke-width: 1; }
+  .chart .up .wick, .chart .up .body { stroke: var(--good); } .chart .up .body { fill: var(--panel); }
+  .chart .down .wick, .chart .down .body { stroke: var(--bad); fill: var(--bad); }
+  .chart .hl .body { stroke-width: 2; }
+  .chart .xh { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 2 3; }
+  .tip { position: absolute; top: 2px; width: 138px; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: 11px/1.45 var(--mono); }
+  .tip b { display: block; color: var(--dim); font-weight: 400; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--dim); margin: 0 0 6px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border: 1.5px solid var(--good); background: var(--panel); vertical-align: -1px; }
+  .legend i.d { border-color: var(--bad); background: var(--bad); }
+  details.tv { margin: 6px 0 10px; font-size: 12px; color: var(--dim); } details.tv summary { cursor: pointer; }
+  details.tv table { margin-top: 6px; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<div id="app">
+<main>
+  <header>
+    <h1>Trading Desk</h1>
+    <span class="sub">6 bots &middot; paper first &middot; you approve real trades</span>
+  </header>
+  <nav>
+    <button :class="{on: tab==='desk'}" @click="tab='desk'">Desk</button>
+    <button :class="{on: tab==='ledger'}" @click="openLedger">Calls sheet</button>
+  </nav>
+
+  <section v-show="tab==='desk'">
+    <div class="controls">
+      <div><label>Ticker (blank = Scout picks)</label><input v-model="ticker" placeholder="e.g. PLTR or SOL-USD" autocapitalize="characters"></div>
+      <div><label>Paper account $</label><input v-model.number="account" type="number" min="100"></div>
+      <div><label>Risk %</label><input v-model.number="risk" type="number" min="0.1" max="5" step="0.1"></div>
+      <div><button class="primary" :disabled="running" @click="run">{{ running ? 'Debating…' : 'Run the desk' }}</button></div>
+    </div>
+
+    <p class="sub" v-if="ranAt && !running">Showing the last run: {{ ranAt }}</p>
+    <p class="sub" v-if="!events.length && !running">No debate yet. Run the desk, or wait for the morning scan.</p>
+
+    <div class="panel" v-if="board.length">
+      <label>Scout &middot; relative volume</label>
+      <div class="board">
+        <div v-for="(b, i) in board" :key="b.ticker" :class="{top: i===0}"><b>{{ b.ticker }}</b><span>{{ b.rel_volume }}x vol</span></div>
+      </div>
+    </div>
+
+    <div class="panel" v-if="messages.length">
+      <div class="msg" v-for="(m, i) in messages" :key="i">
+        <div class="avatar" :style="{background: colors[m.agent]}">{{ m.agent[0] }}</div>
+        <div>
+          <div class="who">{{ m.agent }}<small>{{ roles[m.agent] }}</small><span v-if="m.vote" class="tag" :class="m.vote">{{ m.vote }}</span></div>
+          <div>{{ m.text }}</div>
+        </div>
+      </div>
+    </div>
+
+    <p class="err" v-if="error">{{ error }}</p>
+
+    <div class="panel result" v-if="result">
+      <h2>{{ result.symbol }} &middot; <span :class="result.decision">{{ result.decision }}</span>
+        <span class="tag" :class="result.skeptic_vote">Skeptic: {{ result.skeptic_vote }}</span></h2>
+      <div class="legend" v-if="chart"><span><i></i>up day</span><span><i class="d"></i>down day</span><span>Daily candles &middot; shaded = reward above entry, risk below</span></div>
+      <div class="chart" ref="chartBox" v-if="chart">
+        <svg :width="chart.w" :height="chart.h" role="img" :aria-label="chart.alt"
+             @pointermove="onChartPointer" @pointerdown="onChartPointer" @pointerleave="hoverIdx = null">
+          <line v-for="t in chart.ticks" :key="'g' + t.v" class="gl" :x1="chart.L" :x2="chart.L + chart.pw" :y1="t.y" :y2="t.y"/>
+          <text v-for="t in chart.ticks" :key="'t' + t.v" class="tl" :x="chart.L - 6" :y="t.y + 3.5" text-anchor="end">{{ t.label }}</text>
+          <text v-for="a in chart.xlabels" :key="a.text" class="tl" :x="a.x" :y="chart.h - 5" :text-anchor="a.anchor">{{ a.text }}</text>
+          <rect class="band-good" :x="chart.fx" :y="chart.yTarget" :width="chart.fw" :height="Math.max(0, chart.yEntry - chart.yTarget)"/>
+          <rect class="band-bad" :x="chart.fx" :y="chart.yEntry" :width="chart.fw" :height="Math.max(0, chart.yStop - chart.yEntry)"/>
+          <g v-for="(c, i) in chart.candles" :key="c.d" :class="[c.up ? 'up' : 'down', { hl: hoverIdx === i }]">
+            <line class="wick" :x1="c.x" :x2="c.x" :y1="c.yh" :y2="c.yl"/>
+            <rect class="body" :x="c.x - c.bw / 2" :y="c.top" :width="c.bw" :height="c.hgt"/>
+          </g>
+          <line v-for="l in chart.lines" :key="'l' + l.k" :class="'lv lv-' + l.k" :x1="chart.L" :x2="chart.L + chart.pw" :y1="l.y" :y2="l.y"/>
+          <g v-for="l in chart.lines" :key="'b' + l.k">
+            <rect :class="'sw-' + l.k" :x="chart.L + chart.pw + 8" :y="l.ly - 7" width="6" height="6"/>
+            <text class="ll" :x="chart.L + chart.pw + 18" :y="l.ly">{{ l.text }}</text>
+          </g>
+          <line v-if="hoverIdx !== null" class="xh" :x1="chart.candles[hoverIdx].x" :x2="chart.candles[hoverIdx].x" :y1="chart.T" :y2="chart.h - chart.B"/>
+        </svg>
+        <div class="tip" v-if="hoverIdx !== null" :style="{ left: Math.max(0, Math.min(chart.candles[hoverIdx].x - 69, chart.w - 140)) + 'px' }">
+          <b>{{ chart.candles[hoverIdx].d }}</b>
+          O {{ chart.candles[hoverIdx].o }} &nbsp;H {{ chart.candles[hoverIdx].h }}<br>L {{ chart.candles[hoverIdx].l }} &nbsp;C {{ chart.candles[hoverIdx].c }}
+        </div>
+      </div>
+      <details class="tv" v-if="chart"><summary>Table view</summary>
+        <table>
+          <thead><tr><th>Date</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr></thead>
+          <tbody><tr v-for="b in result.bars.slice(-6).reverse()" :key="b.d"><td>{{ b.d }}</td><td class="n">{{ b.o }}</td><td class="n">{{ b.h }}</td><td class="n">{{ b.l }}</td><td class="n">{{ b.c }}</td></tr></tbody>
+        </table>
+        <p class="note">Entry {{ result.levels.entry }} &middot; Target {{ result.levels.target }} &middot; Stop {{ result.levels.stop }}</p>
+      </details>
+      <div class="grid">
+        <div><label>Entry</label><b>{{ result.levels.entry }}</b></div>
+        <div><label>Target</label><b>{{ result.levels.target }}</b></div>
+        <div><label>Stop</label><b>{{ result.levels.stop }}</b></div>
+      </div>
+      <div class="note">Reward {{ result.levels.reward_risk }} : 1 &middot; logged as call #{{ result.call_id }}<span v-if="result.decision==='TAKE'"> and opened as a paper trade</span>.</div>
+    </div>
+
+    <div class="panel ticket" v-if="result && result.ticket">
+      <h2>Order ticket (not submitted)</h2>
+      <div class="grid">
+        <div><label>Order</label><b>{{ result.ticket.side }} {{ result.ticket.quantity }}</b></div>
+        <div><label>Limit</label><b>{{ result.ticket.limit_price }}</b></div>
+        <div><label>TIF</label><b>{{ result.ticket.time_in_force }}</b></div>
+        <div><label>Stop loss</label><b>{{ result.ticket.stop_loss }}</b></div>
+        <div><label>Take profit</label><b>{{ result.ticket.take_profit }}</b></div>
+        <div><label>Max loss</label><b>${{ result.ticket.max_loss }}</b></div>
+      </div>
+      <div class="row"><button @click="copyTicket">{{ copied ? 'Copied' : 'Copy ticket' }}</button></div>
+      <div class="note">Nothing was sent to a broker. If you want this trade with real money, enter it yourself.</div>
+    </div>
+  </section>
+
+  <section v-show="tab==='ledger'">
+    <div class="stats" v-if="summary">
+      <div><label>Calls</label><b>{{ summary.calls }}</b></div>
+      <div><label>Win rate</label><b>{{ summary.win_rate === null ? '–' : summary.win_rate + '%' }}</b></div>
+      <div><label>Total R</label><b>{{ summary.total_r }}</b></div>
+      <div><label>Paper P&amp;L</label><b>${{ summary.pnl }}</b></div>
+    </div>
+    <div class="row">
+      <button :disabled="settling" @click="settle">{{ settling ? 'Checking prices…' : 'Settle open paper trades' }}</button>
+      <a href="/api/ledger.csv" v-if="rows.length"><button>Download CSV</button></a>
+    </div>
+    <p class="sub" v-if="schedule">Morning scan runs at {{ schedule }} New York time while the server is up.</p>
+    <p class="sub" v-if="!rows.length">No calls logged yet.</p>
+    <div class="panel scroll" v-if="rows.length">
+      <table>
+        <thead><tr><th>#</th><th>Date</th><th>Symbol</th><th>Call</th><th>Skeptic</th><th>Entry</th><th>Target</th><th>Stop</th><th>R:R</th><th>Status</th><th>R</th><th>P&amp;L</th></tr></thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id">
+            <td class="n">{{ r.id }}</td><td>{{ r.date }}</td><td><b>{{ r.symbol }}</b></td>
+            <td :class="r.decision">{{ r.decision }}</td><td :class="r.skeptic_vote">{{ r.skeptic_vote }}</td>
+            <td class="n">{{ r.entry }}</td><td class="n">{{ r.target }}</td><td class="n">{{ r.stop }}</td><td class="n">{{ r.reward_risk }}</td>
+            <td :class="r.status">{{ r.status }}</td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</div>
+
+<script>
+const { createApp } = Vue;
+const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(2));
+const niceTicks = (lo, hi, want = 4) => {
+  const raw = (hi - lo) / want, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(st => st >= raw);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(Math.round(v * 1e6) / 1e6);
+  return { ticks: out, step };
+};
+createApp({
+  data: () => ({
+    tab: 'desk', hoverIdx: null, chartW: 340, ticker: '', account: 10000, risk: 1, running: false, events: [], error: '', ranAt: '',
+    summary: null, rows: [], schedule: null, settling: false, copied: false,
+    colors: { Chief: '#e8ecf1', Scout: '#7aa7ff', News: '#e9b64c', Sentiment: '#c58bf2', Charts: '#4fd08b', Skeptic: '#f0716a' },
+    roles: { Chief: 'runs the desk', Scout: 'scans volume', News: 'finds the why', Sentiment: 'reads the crowd', Charts: 'entry, target, stop', Skeptic: 'argues every trade' },
+  }),
+  watch: {
+    result() { this.hoverIdx = null; this.$nextTick(() => this.observe()); },
+  },
+  computed: {
+    messages() { return this.events.filter(e => e.type === 'message'); },
+    board() { const b = this.events.find(e => e.type === 'board'); return b ? b.board : []; },
+    result() { return this.events.find(e => e.type === 'result') || null; },
+    chart() {
+      const r = this.result;
+      if (!r || !r.bars || r.bars.length < 5) return null;
+      const w = this.chartW, h = 260, L = 44, R = 114, T = 12, B = 22, FUTURE = 5;
+      const pw = w - L - R;
+      const n = Math.max(20, Math.min(60, Math.floor(pw / 7) - FUTURE));
+      const bars = r.bars.slice(-n), lv = r.levels;
+      const step = pw / (bars.length + FUTURE);
+      let lo = Math.min(lv.stop, ...bars.map(b => b.l)), hi = Math.max(lv.target, ...bars.map(b => b.h));
+      const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+      const y = v => T + (hi - v) / (hi - lo) * (h - T - B);
+      const x = i => L + step * (i + 0.5);
+      const bw = Math.max(2, Math.min(6, Math.round(step * 0.62)));
+      const candles = bars.map((b, i) => ({
+        ...b, x: x(i), bw, up: b.c >= b.o, yh: y(b.h), yl: y(b.l),
+        top: y(Math.max(b.o, b.c)), hgt: Math.max(1, Math.abs(y(b.o) - y(b.c))),
+      }));
+      const nt = niceTicks(lo, hi);
+      const ticks = nt.ticks.map(v => ({ v, y: y(v), label: nt.step >= 1 ? Math.round(v).toLocaleString() : v.toFixed(2) }));
+      const lines = [
+        { k: 'target', v: lv.target, label: 'TARGET' },
+        { k: 'entry', v: lv.entry, label: 'ENTRY' },
+        { k: 'stop', v: lv.stop, label: 'STOP' },
+      ].map(l => ({ ...l, y: y(l.v), text: l.label + ' ' + fmt(l.v) }));
+      const sorted = [...lines].sort((a, b) => a.y - b.y);
+      let prev = -Infinity;
+      sorted.forEach(l => { l.ly = Math.max(l.y + 3.5, prev + 13); prev = l.ly; });
+      const over = prev - (h - B);
+      if (over > 0) sorted.forEach(l => { l.ly -= over; });
+      const lastX = x(bars.length - 1) + step / 2;
+      const d = s => new Date(s + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const mid = Math.floor(bars.length / 2);
+      return {
+        w, h, L, T, B, pw, candles, ticks, lines,
+        fx: lastX, fw: L + pw - lastX, yTarget: y(lv.target), yEntry: y(lv.entry), yStop: y(lv.stop),
+        xlabels: [
+          { x: candles[0].x, text: d(bars[0].d), anchor: 'start' },
+          { x: candles[mid].x, text: d(bars[mid].d), anchor: 'middle' },
+          { x: candles[candles.length - 1].x, text: d(bars[bars.length - 1].d), anchor: 'end' },
+        ],
+        alt: `${r.symbol} daily candles, last ${bars.length} sessions. Entry ${lv.entry}, target ${lv.target}, stop ${lv.stop}.`,
+      };
+    },
+  },
+  async mounted() {
+    try {
+      const last = await (await fetch('/api/last')).json();
+      this.apply(last.events); this.ranAt = last.ran_at || '';
+    } catch (e) { /* first run */ }
+  },
+  methods: {
+    apply(events) {
+      this.events = events;
+      const err = events.find(e => e.type === 'error');
+      this.error = err ? err.text : '';
+    },
+    run() {
+      if (this.running) return;
+      this.running = true; this.events = []; this.error = ''; this.ranAt = ''; this.copied = false;
+      const q = new URLSearchParams({ ticker: this.ticker.trim(), account: this.account, risk: this.risk });
+      const es = new EventSource('/api/run?' + q);
+      es.onmessage = (m) => {
+        const e = JSON.parse(m.data);
+        if (e.type === 'done') { es.close(); this.running = false; return; }
+        if (e.type === 'error') this.error = e.text;
+        this.events.push(e);
+      };
+      es.onerror = () => { es.close(); if (this.running) { this.running = false; this.error = this.error || 'Connection to the desk was lost.'; } };
+    },
+    measure() { const el = this.$refs.chartBox; if (el && el.clientWidth > 0) this.chartW = Math.floor(el.clientWidth); },
+    observe() {
+      if (this._ro) this._ro.disconnect();
+      const el = this.$refs.chartBox;
+      if (!el) return;
+      if (window.ResizeObserver) { this._ro = new ResizeObserver(() => this.measure()); this._ro.observe(el); }
+      this.measure();
+    },
+    onChartPointer(e) {
+      const c = this.chart; if (!c) return;
+      const i = Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left - c.L) / (c.pw / (c.candles.length + 5)));
+      this.hoverIdx = i >= 0 && i < c.candles.length ? i : null;
+    },
+    async openLedger() {
+      this.tab = 'ledger';
+      const d = await (await fetch('/api/ledger')).json();
+      this.summary = d.summary; this.rows = d.rows; this.schedule = d.schedule;
+    },
+    async settle() {
+      this.settling = true;
+      try { await fetch('/api/settle', { method: 'POST' }); await this.openLedger(); }
+      finally { this.settling = false; }
+    },
+    async copyTicket() {
+      const t = this.result.ticket;
+      const text = `${t.side} ${t.quantity} ${t.symbol} LIMIT ${t.limit_price} ${t.time_in_force} | stop ${t.stop_loss} | target ${t.take_profit}`;
+      try { await navigator.clipboard.writeText(text); this.copied = true; } catch (e) { this.copied = false; }
+    },
+  },
+}).mount('#app');
+</script>
+</body>
+</html>

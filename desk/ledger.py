@@ -1,0 +1,107 @@
+"""The one sheet: every call the desk makes, and how the paper trade turned out.
+
+Stored as data/calls.csv so you can open it in any spreadsheet app.
+"""
+import csv
+import os
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import data
+
+DIR = Path(os.getenv("DESK_DATA_DIR", "data"))
+FILE = DIR / "calls.csv"
+TZ = ZoneInfo("America/New_York")
+FIELDS = [
+    "id", "date", "symbol", "decision", "skeptic_vote", "conviction", "entry", "stop",
+    "target", "reward_risk", "quantity", "status", "exit_date", "result_r", "pnl", "reason",
+]
+
+
+def rows() -> list[dict]:
+    if not FILE.exists():
+        return []
+    with FILE.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def _save(all_rows: list[dict]) -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    with tmp.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(all_rows)
+    tmp.replace(FILE)
+
+
+def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason) -> dict:
+    """Log a call. TAKE calls open a paper trade; WAIT and PASS are logged for the record."""
+    all_rows = rows()
+    took = decision == "TAKE"
+    row = {
+        "id": len(all_rows) + 1,
+        "date": datetime.now(TZ).strftime("%Y-%m-%d"),
+        "symbol": symbol,
+        "decision": decision,
+        "skeptic_vote": skeptic_vote,
+        "conviction": conviction,
+        "entry": lv["entry"],
+        "stop": lv["stop"],
+        "target": lv["target"],
+        "reward_risk": lv["reward_risk"],
+        "quantity": qty if took else 0,
+        "status": "OPEN" if took else "-",
+        "exit_date": "",
+        "result_r": "",
+        "pnl": "",
+        "reason": reason,
+    }
+    all_rows.append(row)
+    _save(all_rows)
+    return row
+
+
+def settle() -> int:
+    """Close open paper trades whose stop or target has since been hit. Returns how many closed.
+
+    Assumes the limit order filled at the entry price. If a day's range covers both
+    the stop and the target, it counts as a loss.
+    """
+    all_rows, closed = rows(), 0
+    for r in all_rows:
+        if r["status"] != "OPEN":
+            continue
+        entry, stop, target, qty = float(r["entry"]), float(r["stop"]), float(r["target"]), float(r["quantity"])
+        try:
+            bars = data.bars_since(r["symbol"], r["date"])
+        except Exception:
+            continue
+        for bar in bars:
+            if bar["low"] <= stop:
+                r.update(status="LOST", exit_date=bar["date"], result_r=-1.0, pnl=round((stop - entry) * qty, 2))
+            elif bar["high"] >= target:
+                r.update(status="WON", exit_date=bar["date"], result_r=float(r["reward_risk"]), pnl=round((target - entry) * qty, 2))
+            else:
+                continue
+            closed += 1
+            break
+    if closed:
+        _save(all_rows)
+    return closed
+
+
+def summary() -> dict:
+    all_rows = rows()
+    done = [r for r in all_rows if r["status"] in ("WON", "LOST")]
+    wins = sum(r["status"] == "WON" for r in done)
+    return {
+        "calls": len(all_rows),
+        "taken": sum(r["decision"] == "TAKE" for r in all_rows),
+        "open": sum(r["status"] == "OPEN" for r in all_rows),
+        "closed": len(done),
+        "win_rate": round(wins / len(done) * 100, 1) if done else None,
+        "total_r": round(sum(float(r["result_r"]) for r in done), 2),
+        "pnl": round(sum(float(r["pnl"]) for r in done), 2),
+    }
