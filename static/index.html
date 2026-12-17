@@ -81,6 +81,23 @@
 .chip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:92px;padding:8px 10px;border-radius:10px;flex:0 0 auto;text-align:left}
 .chip b{font-size:14px}.chip span{font-size:13px;font-weight:600}.chip small{font-size:11px;opacity:.7}
 .chip.up span{color:#1a7f4b}.chip.down span{color:#c0392b}
+.controls{grid-template-columns:1.3fr 1fr 1.2fr}
+.c-run{grid-column:1/-1}.c-run button{width:100%}
+button.big{padding:13px 14px;font-size:16px}
+input[type=range]{padding:0;height:34px;accent-color:var(--text)}
+@media (max-width:560px){.controls{grid-template-columns:1fr 1fr}.c-ticker,.c-risk{grid-column:1/-1}}
+.deskrow{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:0 0 12px}
+.seat{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border:1px solid var(--line);border-radius:10px;background:var(--panel);text-align:center}
+.seat small{font-size:11px}.seat .st{font-size:10px;color:var(--dim)}.seat .avatar{width:30px;height:30px}
+.seat.idle{opacity:.45}.seat.done .st{color:var(--good)}
+.seat.active{border-color:var(--text);opacity:1}.seat.active .avatar{animation:pulse 1.1s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.14)}}
+@media (prefers-reduced-motion:reduce){.seat.active .avatar{animation:none}}
+.verdict{border-width:2px}.verdict.TAKE{border-color:var(--good)}.verdict.PASS{border-color:var(--bad)}.verdict.WAIT{border-color:var(--warn)}
+.vhead{display:flex;justify-content:space-between;align-items:flex-end}
+.big-d{font-size:34px;font-weight:800;line-height:1.05}.conv b{font:20px var(--mono)}
+.why{margin:8px 0 4px}
+details.debate summary{cursor:pointer;font-weight:600}
 </style>
 </head>
 <body>
@@ -111,10 +128,38 @@
       </div>
     </div>
     <div class="controls">
-      <div><label>Ticker (blank = Scout picks)</label><input v-model="ticker" placeholder="e.g. PLTR or SOL-USD" autocapitalize="characters"></div>
-      <div><label>Paper account $</label><input v-model.number="account" type="number" min="100"></div>
-      <div><label>Risk %</label><input v-model.number="risk" type="number" min="0.1" max="5" step="0.1"></div>
-      <div><button class="primary" :disabled="running" @click="run">{{ running ? 'Debating…' : 'Run the desk' }}</button></div>
+      <div class="c-ticker"><label for="tk">Ticker <span class="sub">(blank = Scout picks)</span></label>
+        <input id="tk" v-model="ticker" list="wl" placeholder="e.g. PLTR, SOL-USD or 'google'" autocapitalize="characters" autocomplete="off" @keyup.enter="run">
+        <datalist id="wl"><option v-for="t in suggestions" :key="t" :value="t"></option></datalist></div>
+      <div class="c-acct"><label for="ac">Paper account $</label><input id="ac" v-model.number="account" type="number" min="100"></div>
+      <div class="c-risk"><label for="rk">Risk per trade: {{ risk }}%</label>
+        <input id="rk" v-model.number="risk" type="range" min="0.25" max="5" step="0.25">
+        <div class="note">Risking <b>${{ riskDollars }}</b> if the stop is hit</div></div>
+      <div class="c-run"><button class="primary big" :disabled="running" @click="run">{{ running ? 'Debating…' : (ticker.trim() ? 'Run ' + ticker.trim().toUpperCase() : 'Run the desk (Scout picks)') }}</button></div>
+    </div>
+
+    <div class="deskrow" v-if="running || messages.length" aria-label="Desk status">
+      <div v-for="a in agents" :key="a" class="seat" :class="seatState(a)">
+        <div class="avatar" :style="{background: colors[a]}">{{ a[0] }}</div>
+        <small>{{ a }}</small>
+        <span v-if="a==='Skeptic' && result" class="tag" :class="result.skeptic_vote">{{ result.skeptic_vote }}</span>
+        <span v-else class="st">{{ seatLabel(a) }}</span>
+      </div>
+    </div>
+
+    <div class="panel verdict" v-if="result" :class="result.decision">
+      <div class="vhead">
+        <div><label>{{ result.symbol }}</label><div class="big-d" :class="result.decision">{{ result.decision }}</div></div>
+        <div class="conv" v-if="result.conviction"><label>Conviction</label><b>{{ result.conviction }}/10</b></div>
+      </div>
+      <p class="why">{{ result.reason }}</p>
+      <div class="grid">
+        <div><label>Entry</label><b>{{ result.levels.entry }}</b></div>
+        <div><label>Target</label><b>{{ result.levels.target }}</b></div>
+        <div><label>Stop</label><b>{{ result.levels.stop }}</b></div>
+      </div>
+      <div class="note">Reward {{ result.levels.reward_risk }} : 1 &middot; Skeptic voted {{ result.skeptic_vote }} &middot; call #{{ result.call_id }}<span v-if="result.decision==='TAKE'"> opened as a paper trade</span></div>
+      <div class="row" v-if="result.ticket" style="margin:10px 0 0"><button class="primary" @click="copyTicket">{{ copied ? 'Copied' : 'Copy order ticket' }}</button></div>
     </div>
 
     <p class="sub" v-if="ranAt && !running">Showing the last run: {{ ranAt }}</p>
@@ -127,7 +172,8 @@
       </div>
     </div>
 
-    <div class="panel" v-if="messages.length">
+    <details class="panel debate" v-if="messages.length" :open="debateOpen" @toggle="debateOpen = $event.target.open">
+      <summary>{{ running ? 'Live debate' : 'Show the debate (' + messages.length + ' messages)' }}</summary>
       <div class="msg" v-for="(m, i) in messages" :key="i">
         <div class="avatar" :style="{background: colors[m.agent]}">{{ m.agent[0] }}</div>
         <div>
@@ -135,13 +181,12 @@
           <div>{{ m.text }}</div>
         </div>
       </div>
-    </div>
+    </details>
 
     <p class="err" v-if="error">{{ error }}</p>
 
     <div class="panel result" v-if="result">
-      <h2>{{ result.symbol }} &middot; <span :class="result.decision">{{ result.decision }}</span>
-        <span class="tag" :class="result.skeptic_vote">Skeptic: {{ result.skeptic_vote }}</span></h2>
+      <h2>{{ result.symbol }} chart</h2>
       <div class="legend" v-if="chart"><span><i></i>up day</span><span><i class="d"></i>down day</span><span>Daily candles &middot; shaded = reward above entry, risk below</span></div>
       <div class="chart" ref="chartBox" v-if="chart">
         <svg :width="chart.w" :height="chart.h" role="img" :aria-label="chart.alt"
@@ -174,12 +219,6 @@
         </table>
         <p class="note">Entry {{ result.levels.entry }} &middot; Target {{ result.levels.target }} &middot; Stop {{ result.levels.stop }}</p>
       </details>
-      <div class="grid">
-        <div><label>Entry</label><b>{{ result.levels.entry }}</b></div>
-        <div><label>Target</label><b>{{ result.levels.target }}</b></div>
-        <div><label>Stop</label><b>{{ result.levels.stop }}</b></div>
-      </div>
-      <div class="note">Reward {{ result.levels.reward_risk }} : 1 &middot; logged as call #{{ result.call_id }}<span v-if="result.decision==='TAKE'"> and opened as a paper trade</span>.</div>
     </div>
 
     <div class="panel ticket" v-if="result && result.ticket">
@@ -239,7 +278,11 @@ const niceTicks = (lo, hi, want = 4) => {
 };
 createApp({
   data: () => ({
-    movers: [], moversAt: '', moversLoading: false,
+    movers: [], moversAt: '', moversLoading: false, debateOpen: false,
+    agents: ['Chief', 'Scout', 'News', 'Sentiment', 'Charts', 'Skeptic'],
+    flow: ['Chief', 'Scout', 'News', 'Sentiment', 'Charts', 'Skeptic', 'Charts', 'Chief'],
+    base: ['NVDA', 'PLTR', 'AMD', 'TSLA', 'CRWV', 'NBIS', 'RKLB', 'IONQ', 'ASTS', 'BTC-USD', 'ETH-USD', 'SOL-USD', 'GOOGL', 'AAPL', 'MSFT', 'AMZN', 'META'],
+    alias: { google: 'GOOGL', alphabet: 'GOOGL', goog: 'GOOGL', apple: 'AAPL', tesla: 'TSLA', nvidia: 'NVDA', microsoft: 'MSFT', amazon: 'AMZN', meta: 'META', facebook: 'META', palantir: 'PLTR', bitcoin: 'BTC-USD', btc: 'BTC-USD', ethereum: 'ETH-USD', eth: 'ETH-USD', solana: 'SOL-USD', sol: 'SOL-USD' },
     locked: false, pw: '', pwError: '',
     tab: 'desk', hoverIdx: null, chartW: 340, ticker: '', account: 10000, risk: 1, running: false, events: [], error: '', ranAt: '',
     summary: null, rows: [], schedule: null, settling: false, copied: false,
@@ -247,9 +290,11 @@ createApp({
     roles: { Chief: 'runs the desk', Scout: 'scans volume', News: 'finds the why', Sentiment: 'reads the crowd', Charts: 'entry, target, stop', Skeptic: 'argues every trade' },
   }),
   watch: {
-    result() { this.hoverIdx = null; this.$nextTick(() => this.observe()); },
+    result(r) { this.hoverIdx = null; this.$nextTick(() => this.observe()); if (r) this.debateOpen = false; },
   },
   computed: {
+    suggestions() { return [...new Set([...this.movers.map(m => m.ticker), ...this.base])]; },
+    riskDollars() { return Math.round((this.account || 0) * (this.risk || 0) / 100); },
     messages() { return this.events.filter(e => e.type === 'message'); },
     board() { const b = this.events.find(e => e.type === 'board'); return b ? b.board : []; },
     result() { return this.events.find(e => e.type === 'result') || null; },
@@ -312,8 +357,9 @@ createApp({
     },
     run() {
       if (this.running) return;
+      const k = this.ticker.trim().toLowerCase(); if (this.alias[k]) this.ticker = this.alias[k];
       if (!(this.risk > 0 && this.risk <= 5)) { this.error = 'Risk % must be between 0.1 and 5.'; return; }
-      this.running = true; this.events = []; this.error = ''; this.ranAt = ''; this.copied = false;
+      this.running = true; this.debateOpen = true; this.events = []; this.error = ''; this.ranAt = ''; this.copied = false;
       const q = new URLSearchParams({ ticker: this.ticker.trim(), account: this.account, risk: this.risk });
       this.stream('/api/run?' + q).catch(e => {
         if (this.running) { this.running = false; this.error = this.error || (e.message === 'locked' ? 'Enter the desk password above.' : e.message === 'lost' || e.message === 'Failed to fetch' ? 'Connection to the desk was lost.' : e.message); }
@@ -343,6 +389,12 @@ createApp({
       catch (e) { /* locked or data unavailable: strip stays hidden */ }
       finally { this.moversLoading = false; }
     },
+    seatState(a) {
+      const done = this.messages.some(m => m.agent === a);
+      const next = this.running ? this.flow[Math.min(this.messages.length, this.flow.length - 1)] : null;
+      return { active: next === a, done: done && next !== a, idle: !done && next !== a };
+    },
+    seatLabel(a) { const s = this.seatState(a); return s.active ? 'thinking…' : s.done ? 'spoke' : 'waiting'; },
     pick(t) { this.ticker = t; this.run(); },
     async csv() {
       const r = await this.api('/api/ledger.csv');

@@ -129,6 +129,7 @@ async def run(ticker: str | None, account: float, risk_pct: float):
         "levels": lv,
         "bars": bars,
         "reason": reason,
+        "conviction": verdict["conviction"],
         "call_id": row["id"],
         "ticket": orders.ticket(snap, lv, qty, verdict["conviction"], reason) if decision == "TAKE" else None,
     }
