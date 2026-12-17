@@ -167,7 +167,7 @@ def catalysts(ticker: str) -> dict:
     hit = _CAT.get(ticker)
     if hit and time.time() - hit[0] < 3600:
         return hit[1]
-    out = {"earnings_in_days": None, "insider_buys": None, "upgrades_14d": None, "downgrades_14d": None,
+    out = {"earnings_in_days": None, "insider_buys": None, "upgrades_14d": None, "downgrades_14d": None, "analyst_last_action_days": None,
            "short_pct_float": None, "target_upside_pct": None}
     if ticker.endswith("-USD"):
         _CAT[ticker] = (time.time(), out)
@@ -193,9 +193,13 @@ def catalysts(ticker: str) -> dict:
         pass
     try:
         ud = tk.upgrades_downgrades
-        ud = ud[pd.to_datetime(ud.index).tz_localize(None) >= now - pd.Timedelta(days=14)]
-        out["upgrades_14d"] = int((ud["Action"] == "up").sum())
-        out["downgrades_14d"] = int((ud["Action"] == "down").sum())
+        when = pd.to_datetime(ud.index).tz_localize(None)
+        out["analyst_last_action_days"] = int((now.normalize() - when.max().normalize()).days)
+        # Yahoo's analyst feed often lags by weeks. Silence in the feed is "unknown", never "zero".
+        if out["analyst_last_action_days"] <= 21:
+            ud = ud[when >= now - pd.Timedelta(days=14)]
+            out["upgrades_14d"] = int((ud["Action"] == "up").sum())
+            out["downgrades_14d"] = int((ud["Action"] == "down").sum())
     except Exception:
         pass
     try:
@@ -250,6 +254,8 @@ def describe_facts(c: dict, m: dict) -> list[str]:
         f.append(f"Insider buyers, 60 days: {c['insider_buys']}")
     if c.get("upgrades_14d") is not None:
         f.append(f"Analysts, 14 days: {c['upgrades_14d']} up, {c.get('downgrades_14d') or 0} down")
+    elif c.get("analyst_last_action_days") is not None:
+        f.append(f"Analyst rating changes: UNKNOWN (the data feed's latest entry is {c['analyst_last_action_days']} days old, so it may be lagging)")
     if c.get("short_pct_float") is not None:
         f.append(f"Short interest: {c['short_pct_float']}% of float")
     if c.get("target_upside_pct") is not None:

@@ -74,7 +74,7 @@ async def run(ticker: str | None, account: float, risk_pct: float):
     else:
         lane = "none"
     yield await desk.speak(
-        "News", f"Explain what is driving {t}, or say the headlines don't explain it. Use the verified facts (earnings date, insider buying, analyst changes, market) and say which ones matter.",
+        "News", f"Explain what is driving {t}, or say the headlines don't explain it. Use the verified facts (earnings date, insider buying, analyst changes, market) and say which ones matter. A fact marked UNKNOWN or missing means we do not know, never that nothing happened.",
         {"headlines": news, "verified_facts": facts},
         f"Headlines on {t}: {'; '.join(news) or 'nothing found'}. No clear catalyst in that.",
     )
