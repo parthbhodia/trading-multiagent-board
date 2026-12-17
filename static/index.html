@@ -85,6 +85,11 @@
     <h1>Trading Desk</h1>
     <span class="sub">6 bots &middot; paper first &middot; you approve real trades</span>
   </header>
+  <form v-if="locked" class="row" @submit.prevent="login" style="margin:12px 0">
+    <input type="password" v-model="pw" placeholder="Desk password" autocomplete="current-password" aria-label="Desk password">
+    <button type="submit">Unlock</button>
+    <span class="sub" v-if="pwError">{{ pwError }}</span>
+  </form>
   <nav>
     <button :class="{on: tab==='desk'}" @click="tab='desk'">Desk</button>
     <button :class="{on: tab==='ledger'}" @click="openLedger">Calls sheet</button>
@@ -187,7 +192,7 @@
     </div>
     <div class="row">
       <button :disabled="settling" @click="settle">{{ settling ? 'Checking prices…' : 'Settle open paper trades' }}</button>
-      <a href="/api/ledger.csv" v-if="rows.length"><button>Download CSV</button></a>
+      <button v-if="rows.length" @click="csv">Download CSV</button>
     </div>
     <p class="sub" v-if="schedule">Morning scan runs at {{ schedule }} New York time while the server is up.</p>
     <p class="sub" v-if="!rows.length">No calls logged yet.</p>
@@ -220,6 +225,7 @@ const niceTicks = (lo, hi, want = 4) => {
 };
 createApp({
   data: () => ({
+    locked: false, pw: '', pwError: '',
     tab: 'desk', hoverIdx: null, chartW: 340, ticker: '', account: 10000, risk: 1, running: false, events: [], error: '', ranAt: '',
     summary: null, rows: [], schedule: null, settling: false, copied: false,
     colors: { Chief: '#e8ecf1', Scout: '#7aa7ff', News: '#e9b64c', Sentiment: '#c58bf2', Charts: '#4fd08b', Skeptic: '#f0716a' },
@@ -278,7 +284,7 @@ createApp({
   },
   async mounted() {
     try {
-      const last = await (await fetch('/api/last')).json();
+      const last = await (await this.api('/api/last')).json();
       this.apply(last.events); this.ranAt = last.ran_at || '';
     } catch (e) { /* first run */ }
   },
@@ -292,14 +298,46 @@ createApp({
       if (this.running) return;
       this.running = true; this.events = []; this.error = ''; this.ranAt = ''; this.copied = false;
       const q = new URLSearchParams({ ticker: this.ticker.trim(), account: this.account, risk: this.risk });
-      const es = new EventSource('/api/run?' + q);
-      es.onmessage = (m) => {
-        const e = JSON.parse(m.data);
-        if (e.type === 'done') { es.close(); this.running = false; return; }
-        if (e.type === 'error') this.error = e.text;
-        this.events.push(e);
-      };
-      es.onerror = () => { es.close(); if (this.running) { this.running = false; this.error = this.error || 'Connection to the desk was lost.'; } };
+      this.stream('/api/run?' + q).catch(e => {
+        if (this.running) { this.running = false; this.error = this.error || (e.message === 'locked' ? 'Enter the desk password above.' : 'Connection to the desk was lost.'); }
+      });
+    },
+    async api(url, opts = {}) {
+      const pw = sessionStorage.getItem('deskpw');
+      const headers = Object.assign({}, opts.headers, pw ? { Authorization: 'Basic ' + btoa('desk:' + pw) } : {});
+      const r = await fetch(url, Object.assign({}, opts, { headers }));
+      if (r.status === 401) { sessionStorage.removeItem('deskpw'); this.locked = true; this.pwError = pw ? 'Wrong password.' : ''; throw new Error('locked'); }
+      if (r.status === 503) { this.error = 'Desk is locked: set DESK_PASSWORD in Railway.'; throw new Error('unset'); }
+      this.locked = false;
+      return r;
+    },
+    async login() {
+      sessionStorage.setItem('deskpw', this.pw); this.pw = ''; this.pwError = '';
+      try { const last = await (await this.api('/api/last')).json(); this.apply(last.events); this.ranAt = last.ran_at || ''; } catch (e) { /* api() set the message */ }
+    },
+    async csv() {
+      const r = await this.api('/api/ledger.csv');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'calls.csv'; a.click();
+    },
+    async stream(url) {
+      const r = await this.api(url);
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          const line = chunk.split('\n').find(l => l.startsWith('data:'));
+          if (!line) continue;
+          const e = JSON.parse(line.slice(5).trim());
+          if (e.type === 'done') { this.running = false; return; }
+          if (e.type === 'error') this.error = e.text;
+          this.events.push(e);
+        }
+      }
+      if (this.running) throw new Error('lost');
     },
     measure() { const el = this.$refs.chartBox; if (el && el.clientWidth > 0) this.chartW = Math.floor(el.clientWidth); },
     observe() {
@@ -316,12 +354,12 @@ createApp({
     },
     async openLedger() {
       this.tab = 'ledger';
-      const d = await (await fetch('/api/ledger')).json();
+      const d = await (await this.api('/api/ledger')).json();
       this.summary = d.summary; this.rows = d.rows; this.schedule = d.schedule;
     },
     async settle() {
       this.settling = true;
-      try { await fetch('/api/settle', { method: 'POST' }); await this.openLedger(); }
+      try { await this.api('/api/settle', { method: 'POST' }); await this.openLedger(); }
       finally { this.settling = false; }
     },
     async copyTicket() {
