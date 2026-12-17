@@ -159,7 +159,7 @@ def get_ledger():
     rows = ledger.rows()
     open_positions = []
     for r in rows:
-        if r["status"] != "OPEN" or r["kind"] != "taken":
+        if r["status"] != "OPEN" or r["kind"] not in ledger.PAPER:
             continue
         try:
             entry, stop, target, qty = float(r["entry"]), float(r["stop"]), float(r["target"]), float(r["quantity"])

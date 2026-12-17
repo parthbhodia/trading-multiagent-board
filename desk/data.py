@@ -152,6 +152,112 @@ def scan(tickers=None) -> list[dict]:
     return sorted(out, key=lambda s: (s["uptrend"], s["rel_volume"]), reverse=True)
 
 
+_CAT = {}   # ticker -> (fetched_at, facts)
+_MKT = {"at": 0.0, "v": None}
+
+
+def catalysts(ticker: str) -> dict:
+    """Checkable facts that could justify buying a beaten-down name. Stocks only; crypto has none of this.
+    Every field is None when Yahoo has nothing, and nothing here is guessed."""
+    import time
+
+    if MOCK:
+        return {"earnings_in_days": 40, "insider_buys": 3, "upgrades_14d": 2, "downgrades_14d": 0,
+                "short_pct_float": 4.1, "target_upside_pct": 22.0}
+    hit = _CAT.get(ticker)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    out = {"earnings_in_days": None, "insider_buys": None, "upgrades_14d": None, "downgrades_14d": None,
+           "short_pct_float": None, "target_upside_pct": None}
+    if ticker.endswith("-USD"):
+        _CAT[ticker] = (time.time(), out)
+        return out
+    import yfinance as yf
+
+    tk = yf.Ticker(ticker)
+    now = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    try:
+        d = tk.calendar.get("Earnings Date") or []
+        if d:
+            out["earnings_in_days"] = (pd.Timestamp(d[0]) - now.normalize()).days
+    except Exception:
+        pass
+    try:
+        ins = tk.insider_transactions
+        when = pd.to_datetime(ins["Start Date"], errors="coerce")
+        recent = ins[when >= now - pd.Timedelta(days=60)]
+        text = (recent["Text"].fillna("") + " " + recent["Transaction"].fillna("")).str.lower()
+        buys = recent[text.str.contains("purchase|buy") & ~text.str.contains("sale|sell")]
+        out["insider_buys"] = int(buys["Insider"].nunique())
+    except Exception:
+        pass
+    try:
+        ud = tk.upgrades_downgrades
+        ud = ud[pd.to_datetime(ud.index).tz_localize(None) >= now - pd.Timedelta(days=14)]
+        out["upgrades_14d"] = int((ud["Action"] == "up").sum())
+        out["downgrades_14d"] = int((ud["Action"] == "down").sum())
+    except Exception:
+        pass
+    try:
+        info = tk.info
+        if info.get("shortPercentOfFloat") is not None:
+            out["short_pct_float"] = round(float(info["shortPercentOfFloat"]) * 100, 1)
+        if info.get("targetMeanPrice") and info.get("currentPrice"):
+            out["target_upside_pct"] = round((float(info["targetMeanPrice"]) / float(info["currentPrice"]) - 1) * 100, 1)
+    except Exception:
+        pass
+    _CAT[ticker] = (time.time(), out)
+    return out
+
+
+def market_context() -> dict:
+    """Is it the stock or the whole market? SPY trend and VIX. freefall blocks the catalyst lane."""
+    import time
+
+    if MOCK:
+        return {"spy_vs_sma50_pct": 2.1, "spy_5d_pct": 0.8, "vix": 16.0, "freefall": False}
+    if time.time() - _MKT["at"] < 600 and _MKT["v"]:
+        return _MKT["v"]
+    import yfinance as yf
+
+    spy = yf.Ticker("SPY").history(period="4mo", interval="1d", auto_adjust=True)["Close"].dropna()
+    vix = float(yf.Ticker("^VIX").history(period="5d", interval="1d")["Close"].dropna().iloc[-1])
+    v = {
+        "spy_vs_sma50_pct": round(float(spy.iloc[-1] / spy.rolling(50).mean().iloc[-1] - 1) * 100, 1),
+        "spy_5d_pct": round(float(spy.iloc[-1] / spy.iloc[-6] - 1) * 100, 1),
+        "vix": round(vix, 1),
+    }
+    v["freefall"] = bool(v["vix"] > 30 or v["spy_5d_pct"] <= -4)
+    _MKT.update(at=time.time(), v=v)
+    return v
+
+
+def qualifying_catalysts(c: dict) -> list[str]:
+    """The only things that open the catalyst lane. Everything else is context, not a reason to buy."""
+    out = []
+    if (c.get("insider_buys") or 0) >= 2:
+        out.append(f"{c['insider_buys']} different insiders bought stock in the last 60 days")
+    if (c.get("upgrades_14d") or 0) >= 2 and (c["upgrades_14d"] > (c.get("downgrades_14d") or 0)):
+        out.append(f"{c['upgrades_14d']} analyst upgrades in 14 days vs {c.get('downgrades_14d') or 0} downgrades")
+    return out
+
+
+def describe_facts(c: dict, m: dict) -> list[str]:
+    f = []
+    if c.get("earnings_in_days") is not None:
+        f.append(f"Earnings in {c['earnings_in_days']} days" + (" (event risk: a gap can jump the stop)" if 0 <= c["earnings_in_days"] <= 3 else ""))
+    if c.get("insider_buys") is not None:
+        f.append(f"Insider buyers, 60 days: {c['insider_buys']}")
+    if c.get("upgrades_14d") is not None:
+        f.append(f"Analysts, 14 days: {c['upgrades_14d']} up, {c.get('downgrades_14d') or 0} down")
+    if c.get("short_pct_float") is not None:
+        f.append(f"Short interest: {c['short_pct_float']}% of float")
+    if c.get("target_upside_pct") is not None:
+        f.append(f"Average analyst target: {c['target_upside_pct']:+}% from here")
+    f.append(f"Market: SPY {m['spy_5d_pct']:+}% over 5 days, {m['spy_vs_sma50_pct']:+}% vs its 50-day, VIX {m['vix']}" + (" (stress: catalyst lane closed)" if m["freefall"] else ""))
+    return f
+
+
 def headlines(ticker: str, limit: int = 6) -> list[str]:
     if MOCK:
         return [f"{ticker} shares active on heavy volume", f"Analyst reiterates rating on {ticker}"]

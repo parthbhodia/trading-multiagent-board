@@ -52,11 +52,30 @@ async def run(ticker: str | None, account: float, risk_pct: float):
         f"{t} traded {snap['rel_volume']}x its usual volume last session ({snap['session_change_pct']:+}%), now {snap['last']}. Flagging it for the desk.",
     )
 
-    news, crowd = await asyncio.gather(
-        asyncio.to_thread(data.headlines, t), asyncio.to_thread(data.crowd, t)
+    def _safe(fn, default):
+        try:
+            return fn()
+        except Exception as exc:  # extra context must never break a debate
+            print(f"[context] {t}: {type(exc).__name__}: {exc}", flush=True)
+            return default
+
+    mkt_default = {"spy_vs_sma50_pct": 0.0, "spy_5d_pct": 0.0, "vix": 0.0, "freefall": False}
+    news, crowd, cats, mkt = await asyncio.gather(
+        asyncio.to_thread(data.headlines, t), asyncio.to_thread(data.crowd, t),
+        asyncio.to_thread(_safe, lambda: data.catalysts(t), {}), asyncio.to_thread(_safe, data.market_context, mkt_default),
     )
+    facts = data.describe_facts(cats, mkt)
+    qual = data.qualifying_catalysts(cats)
+    earn = cats.get("earnings_in_days")
+    if snap.get("uptrend", True):
+        lane = "trend"
+    elif qual and not mkt["freefall"] and not (earn is not None and 0 <= earn <= 3):
+        lane = "catalyst"
+    else:
+        lane = "none"
     yield await desk.speak(
-        "News", f"Explain what is driving {t}, or say the headlines don't explain it.", {"headlines": news},
+        "News", f"Explain what is driving {t}, or say the headlines don't explain it. Use the verified facts (earnings date, insider buying, analyst changes, market) and say which ones matter.",
+        {"headlines": news, "verified_facts": facts},
         f"Headlines on {t}: {'; '.join(news) or 'nothing found'}. No clear catalyst in that.",
     )
     yield await desk.speak(
@@ -74,7 +93,7 @@ async def run(ticker: str | None, account: float, risk_pct: float):
 
     skeptic = await desk.speak(
         "Skeptic", agents.SKEPTIC_VOTE,
-        {"indicators": snap, "levels": lv, "headlines": news, "crowd": crowd},
+        {"indicators": snap, "levels": lv, "headlines": news, "crowd": crowd, "verified_facts": facts, "lane": lane},
         f"Volume without a confirmed catalyst is how you buy the top. Reward is only {lv['reward_risk']} : 1 "
         f"and RSI is {snap['rsi14']}.\nVOTE: WAIT",
     )
@@ -90,9 +109,15 @@ async def run(ticker: str | None, account: float, risk_pct: float):
         f"Fair on the catalyst. The stop is {orders.STOP_ATR} ATR wide, which is the best the tape gives us here.",
     )
 
+    lane_note = {
+        "trend": "LANE: TREND. The stock is in an uptrend, the only kind the desk normally buys.",
+        "catalyst": ("LANE: CATALYST. The stock is NOT in an uptrend. It is only on the desk because: " + "; ".join(qual) +
+                     ". The trend is against us, so TAKE only if the catalyst is real and Skeptic's main objection was answered."),
+        "none": "LANE: NONE. Not in an uptrend and no qualifying catalyst, so the desk will not trade it. Give your honest read anyway.",
+    }[lane]
     raw = await complete(
         agents.system("Chief"),
-        f"CHAT SO FAR:\n{desk.transcript()}\n\nSkeptic voted {vote}.\n\n{agents.CHIEF_VERDICT}",
+        f"CHAT SO FAR:\n{desk.transcript()}\n\nSkeptic voted {vote}.\n\n{lane_note}\n\n{agents.CHIEF_VERDICT}",
         json.dumps({
             "decision": os.getenv("DESK_MOCK_DECISION", "PASS"), "conviction": 5,
             "reason": "Mock mode: no model is weighing the debate.",
@@ -103,15 +128,21 @@ async def run(ticker: str | None, account: float, risk_pct: float):
 
     # Hard gates in code. The bots can talk; they cannot override these.
     qty = orders.quantity(lv, account, risk_pct)
-    gated = False
     if decision == "TAKE" and lv["reward_risk"] < orders.MIN_RR:
         decision = "WAIT"
         reason = f"Reward is {lv['reward_risk']} : 1, under the desk minimum of {orders.MIN_RR} : 1. {reason}"
-    elif decision == "TAKE" and not snap.get("uptrend", True):
-        decision, gated = "WAIT", True
-        reason = f"Not in an uptrend (price must be above the 50-day average, with the 20-day above the 50-day). {reason}"
+    elif decision == "TAKE" and lane == "none":
+        why = ("no insider-buying or analyst-upgrade catalyst" if not qual
+               else "market stress (VIX above 30 or SPY down 4% in 5 days)" if mkt["freefall"] else "earnings within 3 days")
+        decision = "WAIT"
+        reason = f"Not in an uptrend and the catalyst lane is closed: {why}. {reason}"
     elif decision == "TAKE" and qty <= 0:
         decision, reason = "WAIT", "Risk budget is too small for this stop distance."
+
+    if lane == "catalyst" and decision == "TAKE":
+        reason = f"Catalyst lane (not an uptrend): {'; '.join(qual)}. {reason}"
+    kind = {"none": "gated"}.get(lane) or ("taken" if lane == "trend" and decision == "TAKE" else
+           "skipped" if lane == "trend" else "catalyst" if decision == "TAKE" else "catalyst_skip")
 
     words = {"TAKE": "Taking it", "WAIT": "Waiting", "PASS": "Skipping"}
     yield {"type": "message", "agent": "Chief", "text": f"{words[decision]} ({verdict['conviction']}/10). {reason}"}
@@ -123,7 +154,7 @@ async def run(ticker: str | None, account: float, risk_pct: float):
         bars = []
 
     row = await asyncio.to_thread(
-        ledger.record, t, decision, vote, verdict["conviction"], lv, qty, reason, gated
+        ledger.record, t, decision, vote, verdict["conviction"], lv, qty, reason, kind
     )
     yield {
         "type": "result",
@@ -134,6 +165,8 @@ async def run(ticker: str | None, account: float, risk_pct: float):
         "bars": bars,
         "reason": reason,
         "conviction": verdict["conviction"],
+        "lane": lane,
+        "facts": facts,
         "call_id": row["id"],
         "ticket": orders.ticket(snap, lv, qty, verdict["conviction"], reason) if decision == "TAKE" else None,
     }

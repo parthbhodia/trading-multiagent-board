@@ -18,10 +18,14 @@ FIELDS = [
     "target", "reward_risk", "quantity", "status", "exit_date", "result_r", "pnl", "reason", "kind",
 ]
 
-# kind: taken = the AI said TAKE (the real paper trade); gated = blocked by the uptrend rule before the AI's vote counted;
+# kind: taken = the AI said TAKE (the real paper trade); catalyst = a TAKE in the catalyst lane (not an uptrend, but a
+# checkable catalyst); catalyst_skip = a catalyst-lane setup the AI declined; gated = blocked by the uptrend rule before the AI's vote counted;
 # skipped = an uptrend setup the AI passed on, tracked as a
 # hypothetical so we can see whether skipping helped; baseline = a mechanical uptrend setup nobody debated;
 # legacy = calls logged before shadow tracking existed (excluded from every stat).
+
+
+PAPER = ("taken", "catalyst")  # kinds that are real paper trades
 
 
 def rows() -> list[dict]:
@@ -45,7 +49,7 @@ def _save(all_rows: list[dict]) -> None:
     tmp.replace(FILE)
 
 
-def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason, gated=False) -> dict:
+def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason, kind=None) -> dict:
     """Log a call. TAKE opens the real paper trade; WAIT and PASS open a hypothetical (shadow) one."""
     all_rows = rows()
     took = decision == "TAKE"
@@ -66,7 +70,7 @@ def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason, gated=Fa
         "result_r": "",
         "pnl": "",
         "reason": reason,
-        "kind": "taken" if took else ("gated" if gated else "skipped"),
+        "kind": kind or ("taken" if took else "skipped"),
     }
     all_rows.append(row)
     _save(all_rows)
@@ -148,7 +152,7 @@ def _group(rs: list[dict]) -> dict:
 
 def summary() -> dict:
     all_rows = rows()
-    paper = [r for r in all_rows if r["kind"] == "taken"]
+    paper = [r for r in all_rows if r["kind"] in PAPER]
     done = [r for r in paper if r["status"] in ("WON", "LOST")]
     wins = sum(r["status"] == "WON" for r in done)
     return {
@@ -159,5 +163,5 @@ def summary() -> dict:
         "win_rate": round(wins / len(done) * 100, 1) if done else None,
         "total_r": round(sum(float(r["result_r"]) for r in done), 2),
         "pnl": round(sum(float(r["pnl"]) for r in done), 2),
-        "ab": {k: _group([r for r in all_rows if r["kind"] == k]) for k in ("taken", "skipped", "gated", "baseline")},
+        "ab": {k: _group([r for r in all_rows if r["kind"] == k]) for k in ("taken", "skipped", "catalyst", "catalyst_skip", "gated", "baseline")},
     }

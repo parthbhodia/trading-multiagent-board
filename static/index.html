@@ -103,6 +103,8 @@ details.debate summary{cursor:pointer;font-weight:600}
 .bar{position:relative;height:6px;border-radius:3px;margin:4px 0 6px;background:linear-gradient(90deg,var(--bad),var(--line) 45%,var(--good))}
 .bar i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--text)}
 .up-tag{color:#1a7f4b;font-weight:700}
+details.facts{margin:4px 0 8px;font-size:13px;color:var(--dim)}details.facts summary{cursor:pointer}details.facts ul{margin:6px 0 0;padding-left:18px}
+.lane{margin:6px 0 0}
 </style>
 </head>
 <body>
@@ -157,7 +159,10 @@ details.debate summary{cursor:pointer;font-weight:600}
         <div><label>{{ result.symbol }}</label><div class="big-d" :class="result.decision">{{ result.decision }}</div></div>
         <div class="conv" v-if="result.conviction"><label>Conviction</label><b>{{ result.conviction }}/10</b></div>
       </div>
+      <div class="lane" v-if="result.lane"><span class="tag" :class="result.lane==='catalyst' ? 'WAIT' : result.lane==='trend' ? 'TAKE' : 'PASS'">{{ result.lane==='catalyst' ? 'Catalyst lane' : result.lane==='trend' ? 'Trend lane' : 'Lane closed' }}</span></div>
       <p class="why">{{ result.reason }}</p>
+      <details class="facts" v-if="result.facts && result.facts.length"><summary>Verified facts ({{ result.facts.length }})</summary>
+        <ul><li v-for="f in result.facts" :key="f">{{ f }}</li></ul></details>
       <div class="grid">
         <div><label>Entry</label><b>{{ result.levels.entry }}</b></div>
         <div><label>Target</label><b>{{ result.levels.target }}</b></div>
@@ -251,7 +256,7 @@ details.debate summary{cursor:pointer;font-weight:600}
             <td class="n">{{ g.closed }}</td><td class="n">{{ g.open }}</td><td class="n">{{ g.win_rate === null ? '–' : g.win_rate + '%' }}</td><td class="n" :class="g.avg_r > 0 ? 'WON' : g.avg_r < 0 ? 'LOST' : ''">{{ g.avg_r === null ? '–' : (g.avg_r > 0 ? '+' : '') + g.avg_r }}</td></tr>
         </tbody>
       </table>
-      <p class="note"><b>AI took</b> = real paper trades. <b>AI skipped</b> = what its WAIT/PASS calls would have done. <b>Not uptrend</b> = blocked by the uptrend rule, tracked to test that rule. <b>Mechanical</b> = every uptrend setup, no debate.</p>
+      <p class="note"><b>AI took</b> = real paper trades. <b>AI skipped</b> = what its WAIT/PASS calls would have done. <b>Catalyst took / skipped</b> = non-uptrend setups with an insider-buying or analyst-upgrade catalyst, taken or declined by the AI. <b>Lane closed</b> = not an uptrend and no catalyst (or market stress / earnings within 3 days), tracked to test the rules. <b>Mechanical</b> = every uptrend setup, no debate.</p>
       <p class="note">{{ abVerdict }}</p>
     </div>
     <div class="stats" v-if="summary">
@@ -285,7 +290,7 @@ details.debate summary{cursor:pointer;font-weight:600}
             <td class="n">{{ r.id }}</td><td>{{ r.date }}</td><td><b>{{ r.symbol }}</b></td>
             <td :class="r.decision">{{ r.decision }}</td><td :class="r.skeptic_vote">{{ r.skeptic_vote }}</td>
             <td class="n">{{ r.entry }}</td><td class="n">{{ r.target }}</td><td class="n">{{ r.stop }}</td><td class="n">{{ r.reward_risk }}</td>
-            <td :class="r.status">{{ r.status }}<span v-if="r.kind!=='taken'" class="note"> (shadow)</span></td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
+            <td :class="r.status">{{ r.status }}<span v-if="!['taken','catalyst'].includes(r.kind)" class="note"> (shadow)</span></td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
           </tr>
         </tbody>
       </table>
@@ -324,18 +329,19 @@ createApp({
     shownRows() { return this.rows.filter(r => r.kind !== 'legacy' && (this.showBase || r.kind !== 'baseline')); },
     abRows() {
       const ab = (this.summary && this.summary.ab) || {};
-      const meta = [['taken', 'AI took', ''], ['skipped', 'AI skipped', ''], ['gated', 'Not uptrend', ''], ['baseline', 'Mechanical', '']];
+      const meta = [['taken', 'AI took', ''], ['skipped', 'AI skipped', ''], ['catalyst', 'Catalyst took', ''], ['catalyst_skip', 'Catalyst skipped', ''], ['gated', 'Lane closed', ''], ['baseline', 'Mechanical', '']];
       return meta.map(([k, name, note]) => Object.assign({ k, name, note }, ab[k] || {}));
     },
     abVerdict() {
       const g = Object.fromEntries(this.abRows.map(x => [x.k, x]));
       const need = 20, t = g.taken.closed, ref = Math.max(g.skipped.closed, g.baseline.closed);
-      if (t < need || ref < need) return 'Too early to say. Needs about ' + need + ' closed trades in "AI took it" and in one comparison row (now ' + t + ' and ' + ref + ').';
+      const cat = g.catalyst.closed >= need && g.gated.closed >= need ? ' Catalyst lane: ' + (g.catalyst.avg_r > g.gated.avg_r + 0.1 ? 'ahead of ' : 'not clearly ahead of ') + 'other downtrend setups (' + g.catalyst.avg_r + 'R vs ' + g.gated.avg_r + 'R).' : g.catalyst.n ? ' Catalyst lane: ' + g.catalyst.closed + ' closed so far, too early.' : '';
+      if (t < need || ref < need) return 'Too early to say. Needs about ' + need + ' closed trades in "AI took it" and in one comparison row (now ' + t + ' and ' + ref + ').' + cat;
       const other = g.skipped.closed >= need ? g.skipped : g.baseline;
       const d = Math.round((g.taken.avg_r - other.avg_r) * 100) / 100;
-      return d > 0.1 ? 'The AI\'s picks are ahead by ' + d + 'R per trade. Promising, but check it holds as the sample grows.'
-        : d < -0.1 ? 'The AI\'s picks are behind by ' + Math.abs(d) + 'R per trade. The debate is not adding value yet.'
-        : 'No real difference yet (' + d + 'R). The debate is not clearly adding value.';
+      return d > 0.1 ? 'The AI\'s picks are ahead by ' + d + 'R per trade. Promising, but check it holds as the sample grows.' + cat
+        : d < -0.1 ? 'The AI\'s picks are behind by ' + Math.abs(d) + 'R per trade. The debate is not adding value yet.' + cat
+        : 'No real difference yet (' + d + 'R). The debate is not clearly adding value.' + cat;
     },
     suggestions() { return [...new Set([...this.movers.map(m => m.ticker), ...this.base])]; },
     riskDollars() { return Math.round((this.account || 0) * (this.risk || 0) / 100); },
