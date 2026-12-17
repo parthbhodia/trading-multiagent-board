@@ -103,11 +103,12 @@ async def run(ticker: str | None, account: float, risk_pct: float):
 
     # Hard gates in code. The bots can talk; they cannot override these.
     qty = orders.quantity(lv, account, risk_pct)
+    gated = False
     if decision == "TAKE" and lv["reward_risk"] < orders.MIN_RR:
         decision = "WAIT"
         reason = f"Reward is {lv['reward_risk']} : 1, under the desk minimum of {orders.MIN_RR} : 1. {reason}"
     elif decision == "TAKE" and not snap.get("uptrend", True):
-        decision = "WAIT"
+        decision, gated = "WAIT", True
         reason = f"Not in an uptrend (price must be above the 50-day average, with the 20-day above the 50-day). {reason}"
     elif decision == "TAKE" and qty <= 0:
         decision, reason = "WAIT", "Risk budget is too small for this stop distance."
@@ -122,7 +123,7 @@ async def run(ticker: str | None, account: float, risk_pct: float):
         bars = []
 
     row = await asyncio.to_thread(
-        ledger.record, t, decision, vote, verdict["conviction"], lv, qty, reason
+        ledger.record, t, decision, vote, verdict["conviction"], lv, qty, reason, gated
     )
     yield {
         "type": "result",

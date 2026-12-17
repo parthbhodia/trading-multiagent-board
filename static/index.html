@@ -251,7 +251,7 @@ details.debate summary{cursor:pointer;font-weight:600}
             <td class="n">{{ g.closed }}</td><td class="n">{{ g.open }}</td><td class="n">{{ g.win_rate === null ? '–' : g.win_rate + '%' }}</td><td class="n" :class="g.avg_r > 0 ? 'WON' : g.avg_r < 0 ? 'LOST' : ''">{{ g.avg_r === null ? '–' : (g.avg_r > 0 ? '+' : '') + g.avg_r }}</td></tr>
         </tbody>
       </table>
-      <p class="note"><b>AI took</b> = real paper trades. <b>AI skipped</b> = what its WAIT/PASS calls would have done. <b>Mechanical</b> = every uptrend setup, no debate.</p>
+      <p class="note"><b>AI took</b> = real paper trades. <b>AI skipped</b> = what its WAIT/PASS calls would have done. <b>Not uptrend</b> = blocked by the uptrend rule, tracked to test that rule. <b>Mechanical</b> = every uptrend setup, no debate.</p>
       <p class="note">{{ abVerdict }}</p>
     </div>
     <div class="stats" v-if="summary">
@@ -285,7 +285,7 @@ details.debate summary{cursor:pointer;font-weight:600}
             <td class="n">{{ r.id }}</td><td>{{ r.date }}</td><td><b>{{ r.symbol }}</b></td>
             <td :class="r.decision">{{ r.decision }}</td><td :class="r.skeptic_vote">{{ r.skeptic_vote }}</td>
             <td class="n">{{ r.entry }}</td><td class="n">{{ r.target }}</td><td class="n">{{ r.stop }}</td><td class="n">{{ r.reward_risk }}</td>
-            <td :class="r.status">{{ r.status }}<span v-if="r.kind==='skipped' || r.kind==='baseline'" class="note"> (shadow)</span></td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
+            <td :class="r.status">{{ r.status }}<span v-if="r.kind!=='taken'" class="note"> (shadow)</span></td><td class="n">{{ r.result_r }}</td><td class="n">{{ r.pnl }}</td>
           </tr>
         </tbody>
       </table>
@@ -324,7 +324,7 @@ createApp({
     shownRows() { return this.rows.filter(r => r.kind !== 'legacy' && (this.showBase || r.kind !== 'baseline')); },
     abRows() {
       const ab = (this.summary && this.summary.ab) || {};
-      const meta = [['taken', 'AI took', ''], ['skipped', 'AI skipped', ''], ['baseline', 'Mechanical', '']];
+      const meta = [['taken', 'AI took', ''], ['skipped', 'AI skipped', ''], ['gated', 'Not uptrend', ''], ['baseline', 'Mechanical', '']];
       return meta.map(([k, name, note]) => Object.assign({ k, name, note }, ab[k] || {}));
     },
     abVerdict() {

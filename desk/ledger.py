@@ -18,7 +18,8 @@ FIELDS = [
     "target", "reward_risk", "quantity", "status", "exit_date", "result_r", "pnl", "reason", "kind",
 ]
 
-# kind: taken = the AI said TAKE (the real paper trade); skipped = a setup the AI passed on, tracked as a
+# kind: taken = the AI said TAKE (the real paper trade); gated = blocked by the uptrend rule before the AI's vote counted;
+# skipped = an uptrend setup the AI passed on, tracked as a
 # hypothetical so we can see whether skipping helped; baseline = a mechanical uptrend setup nobody debated;
 # legacy = calls logged before shadow tracking existed (excluded from every stat).
 
@@ -44,7 +45,7 @@ def _save(all_rows: list[dict]) -> None:
     tmp.replace(FILE)
 
 
-def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason) -> dict:
+def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason, gated=False) -> dict:
     """Log a call. TAKE opens the real paper trade; WAIT and PASS open a hypothetical (shadow) one."""
     all_rows = rows()
     took = decision == "TAKE"
@@ -65,7 +66,7 @@ def record(symbol, decision, skeptic_vote, conviction, lv, qty, reason) -> dict:
         "result_r": "",
         "pnl": "",
         "reason": reason,
-        "kind": "taken" if took else "skipped",
+        "kind": "taken" if took else ("gated" if gated else "skipped"),
     }
     all_rows.append(row)
     _save(all_rows)
@@ -158,5 +159,5 @@ def summary() -> dict:
         "win_rate": round(wins / len(done) * 100, 1) if done else None,
         "total_r": round(sum(float(r["result_r"]) for r in done), 2),
         "pnl": round(sum(float(r["pnl"]) for r in done), 2),
-        "ab": {k: _group([r for r in all_rows if r["kind"] == k]) for k in ("taken", "skipped", "baseline")},
+        "ab": {k: _group([r for r in all_rows if r["kind"] == k]) for k in ("taken", "skipped", "gated", "baseline")},
     }
