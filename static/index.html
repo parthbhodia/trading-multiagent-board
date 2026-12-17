@@ -98,6 +98,10 @@ input[type=range]{padding:0;height:34px;accent-color:var(--text)}
 .big-d{font-size:34px;font-weight:800;line-height:1.05}.conv b{font:20px var(--mono)}
 .why{margin:8px 0 4px}
 details.debate summary{cursor:pointer;font-weight:600}
+.pos{padding:10px 0;border-bottom:1px solid var(--line)}.pos:last-child{border-bottom:0}
+.pos>div:first-child{display:flex;justify-content:space-between}.pos .n{font:14px var(--mono);margin:2px 0 6px}
+.bar{position:relative;height:6px;border-radius:3px;margin:4px 0 6px;background:linear-gradient(90deg,var(--bad),var(--line) 45%,var(--good))}
+.bar i{position:absolute;top:-4px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:var(--text)}
 </style>
 </head>
 <body>
@@ -248,6 +252,16 @@ details.debate summary{cursor:pointer;font-weight:600}
       <button v-if="rows.length" @click="csv">Download CSV</button>
     </div>
     <p class="sub" v-if="schedule">Morning scan runs at {{ schedule }} New York time while the server is up.</p>
+    <div class="panel" v-if="positions.length">
+      <label>Open paper positions &middot; live</label>
+      <div class="pos" v-for="p in positions" :key="p.id">
+        <div><b>{{ p.symbol }}</b> <span class="sub">call #{{ p.id }} &middot; {{ p.date }}</span></div>
+        <div class="n" :class="p.r >= 0 ? 'WON' : 'LOST'">{{ p.r > 0 ? '+' : '' }}{{ p.r }}R &middot; {{ p.pnl >= 0 ? '+' : '-' }}${{ Math.abs(p.pnl) }}</div>
+        <div class="bar" role="img" :aria-label="'Price ' + p.now + ' between stop ' + p.stop + ' and target ' + p.target"><i :style="{left: Math.min(100, Math.max(0, (p.now - p.stop) / (p.target - p.stop) * 100)) + '%'}"></i></div>
+        <div class="note">Stop {{ p.stop }} ({{ p.to_stop_pct }}% away) &middot; now {{ p.now }} &middot; target {{ p.target }} ({{ p.to_target_pct }}% away)</div>
+      </div>
+    </div>
+    <p class="sub" v-if="summary && summary.open && !positions.length">{{ summary.open }} open trade(s); live prices unavailable right now.</p>
     <p class="sub" v-if="!rows.length">No calls logged yet.</p>
     <div class="panel scroll" v-if="rows.length">
       <table>
@@ -285,7 +299,7 @@ createApp({
     alias: { google: 'GOOGL', alphabet: 'GOOGL', goog: 'GOOGL', apple: 'AAPL', tesla: 'TSLA', nvidia: 'NVDA', microsoft: 'MSFT', amazon: 'AMZN', meta: 'META', facebook: 'META', palantir: 'PLTR', bitcoin: 'BTC-USD', btc: 'BTC-USD', ethereum: 'ETH-USD', eth: 'ETH-USD', solana: 'SOL-USD', sol: 'SOL-USD' },
     locked: false, pw: '', pwError: '',
     tab: 'desk', hoverIdx: null, chartW: 340, ticker: '', account: 10000, risk: 1, running: false, events: [], error: '', ranAt: '',
-    summary: null, rows: [], schedule: null, settling: false, copied: false,
+    summary: null, rows: [], positions: [], schedule: null, settling: false, copied: false,
     colors: { Chief: '#e8ecf1', Scout: '#7aa7ff', News: '#e9b64c', Sentiment: '#c58bf2', Charts: '#4fd08b', Skeptic: '#f0716a' },
     roles: { Chief: 'runs the desk', Scout: 'scans volume', News: 'finds the why', Sentiment: 'reads the crowd', Charts: 'entry, target, stop', Skeptic: 'argues every trade' },
   }),
@@ -436,7 +450,7 @@ createApp({
     async openLedger() {
       this.tab = 'ledger';
       const d = await (await this.api('/api/ledger')).json();
-      this.summary = d.summary; this.rows = d.rows; this.schedule = d.schedule;
+      this.summary = d.summary; this.rows = d.rows; this.positions = d.open_positions || []; this.schedule = d.schedule;
     },
     async settle() {
       this.settling = true;

@@ -155,7 +155,24 @@ def last():
 
 @app.get("/api/ledger")
 def get_ledger():
-    return {"summary": ledger.summary(), "rows": ledger.rows()[::-1], "schedule": SCHEDULE or None}
+    rows = ledger.rows()
+    open_positions = []
+    for r in rows:
+        if r["status"] != "OPEN":
+            continue
+        try:
+            entry, stop, target, qty = float(r["entry"]), float(r["stop"]), float(r["target"]), float(r["quantity"])
+            now = data.snapshot(r["symbol"])["last"]
+            risk = entry - stop
+            open_positions.append({
+                "id": r["id"], "symbol": r["symbol"], "date": r["date"], "entry": entry, "stop": stop, "target": target,
+                "now": round(now, 2), "r": round((now - entry) / risk, 2) if risk > 0 else 0.0,
+                "pnl": round((now - entry) * qty, 2),
+                "to_target_pct": round((target - now) / now * 100, 1), "to_stop_pct": round((now - stop) / now * 100, 1),
+            })
+        except Exception as exc:
+            print(f"[positions] {r.get('symbol')}: {type(exc).__name__}: {exc}", flush=True)
+    return {"summary": ledger.summary(), "rows": rows[::-1], "open_positions": open_positions, "schedule": SCHEDULE or None}
 
 
 @app.post("/api/settle")
